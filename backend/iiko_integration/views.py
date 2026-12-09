@@ -1,0 +1,288 @@
+import hmac
+import logging
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.models import Cafe
+from accounts.permissions import IsSuperAdmin
+from .client import IikoApiError, IikoCloudClient
+from .models import IikoOrganizationConfig, IikoWebhookEvent
+from .serializers import (
+    IikoEditPolicySerializer,
+    IikoOrganizationConfigSerializer,
+    IikoWebhookEventSerializer,
+)
+from .tasks import process_iiko_webhook_task, sync_iiko_reserves_task
+
+logger = logging.getLogger(__name__)
+
+
+def _get_or_create_config(cafe_id: int) -> IikoOrganizationConfig:
+    cafe = get_object_or_404(Cafe, pk=cafe_id)
+    config, _ = IikoOrganizationConfig.objects.get_or_create(cafe=cafe)
+    return config
+
+
+class IikoModuleStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({'enabled': True})
+
+
+class IikoCafeConfigView(APIView):
+    """
+    Только суперадмин управляет подключением и настройками iikoCloud для заведения.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request, cafe_id):
+        config = _get_or_create_config(cafe_id)
+        serializer = IikoOrganizationConfigSerializer(config, context={'request': request})
+        return Response(serializer.data)
+
+    def put(self, request, cafe_id):
+        config = _get_or_create_config(cafe_id)
+        serializer = IikoOrganizationConfigSerializer(
+            config,
+            data=request.data,
+            partial=True,
+            context={'request': request},
+        )
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class IikoDiscoverView(APIView):
+    """
+    Проверяет api_login в iikoCloud и возвращает список организаций, терминальных групп и залов.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def post(self, request, cafe_id):
+        config = _get_or_create_config(cafe_id)
+        api_login = (request.data.get('api_login') or config.api_login or '').strip()
+        api_base_url = (request.data.get('api_base_url') or config.api_base_url or 'https://api-ru.iiko.services').strip()
+        selected_org_id = (request.data.get('iiko_organization_id') or config.iiko_organization_id or '').strip()
+
+        if not api_login:
+            return Response(
+                {'error': 'Введите API Login (ключ iikoCloud) перед проверкой подключения.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        client = IikoCloudClient(api_login=api_login, base_url=api_base_url)
+        try:
+            organizations = client.get_organizations()
+            org_ids = [o['id'] for o in organizations if o.get('id')]
+            target_org_ids = [selected_org_id] if selected_org_id and selected_org_id in org_ids else org_ids[:1]
+
+            terminal_groups = client.get_terminal_groups(target_org_ids) if target_org_ids else []
+            tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
+            sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
+
+            if sections:
+                config.restaurant_sections_cache = sections
+                config.last_error = ''
+                config.save(update_fields=['restaurant_sections_cache', 'last_error'])
+
+            return Response({
+                'organizations': [
+                    {'id': o.get('id'), 'name': o.get('name', ''), 'restaurantAddress': o.get('restaurantAddress', '')}
+                    for o in organizations
+                ],
+                'terminal_groups': terminal_groups,
+                'restaurant_sections': sections,
+            })
+        except IikoApiError as exc:
+            config.last_error = str(exc)
+            config.save(update_fields=['last_error'])
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class IikoRegisterWebhookView(APIView):
+    """
+    Регистрирует вебхук Mevent в настройках организации iikoCloud (/api/1/webhooks/update_settings).
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def post(self, request, cafe_id):
+        config = _get_or_create_config(cafe_id)
+        if not config.api_login or not config.iiko_organization_id:
+            return Response(
+                {'error': 'Сначала сохраните API Login и выберите организацию iikoCloud.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        custom_uri = (request.data.get('webhook_url') or '').strip()
+        webhook_url = custom_uri or request.build_absolute_uri(f"/api/iiko/webhook/{config.webhook_token}/")
+
+        client = IikoCloudClient(api_login=config.api_login, base_url=config.api_base_url)
+        try:
+            client.update_webhook_settings(
+                organization_id=config.iiko_organization_id,
+                webhooks_uri=webhook_url,
+                auth_token=config.webhook_secret,
+            )
+            config.webhook_registered_at = timezone.now()
+            config.last_error = ''
+            config.save(update_fields=['webhook_registered_at', 'last_error'])
+            serializer = IikoOrganizationConfigSerializer(config, context={'request': request})
+            return Response({
+                'message': 'Вебхук успешно зарегистрирован в iikoCloud.',
+                'config': serializer.data,
+            })
+        except IikoApiError as exc:
+            config.last_error = str(exc)
+            config.save(update_fields=['last_error'])
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class IikoManualSyncView(APIView):
+    """
+    Запускает фоновую синхронизацию номенклатуры и предстоящих банкетов/резервов через Celery.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def post(self, request, cafe_id):
+        config = _get_or_create_config(cafe_id)
+        if not config.is_enabled:
+            return Response({'error': 'Модуль iikoCloud выключен для этого кафе.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not config.api_login or not config.iiko_organization_id:
+            return Response(
+                {'error': 'Укажите API Login и ID организации iikoCloud.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        days_ahead = int(request.data.get('days_ahead', 90))
+        task = sync_iiko_reserves_task.delay(config.cafe_id, days_ahead=days_ahead)
+        return Response({
+            'message': 'Синхронизация с iikoCloud поставлена в очередь.',
+            'task_id': task.id,
+        }, status=status.HTTP_202_ACCEPTED)
+
+
+class IikoWebhookEventsListView(APIView):
+    """
+    Последние 30 входящих вебхук-событий организации для диагностики.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request, cafe_id):
+        cafe = get_object_or_404(Cafe, pk=cafe_id)
+        events = IikoWebhookEvent.objects.filter(cafe=cafe)[:30]
+        serializer = IikoWebhookEventSerializer(events, many=True)
+        return Response(serializer.data)
+
+
+class IikoEditPolicyView(APIView):
+    """
+    Переключатель права редактирования импортированных из iiko заявок.
+    Доступен суперадмину и менеджеру/администратору (role='admin') своего заведения.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _check_access(self, user, cafe_id: int) -> bool:
+        if user.is_superuser:
+            return True
+        return user.role == 'admin' and user.cafe_id == cafe_id
+
+    def get(self, request, cafe_id):
+        if not self._check_access(request.user, cafe_id):
+            return Response({'error': 'Нет прав на просмотр политики редактирования.'}, status=status.HTTP_403_FORBIDDEN)
+        config = _get_or_create_config(cafe_id)
+        return Response({
+            'cafe_id': cafe_id,
+            'is_enabled': config.is_enabled,
+            'allow_edit_imported': config.allow_edit_imported,
+        })
+
+    def patch(self, request, cafe_id):
+        if not self._check_access(request.user, cafe_id):
+            return Response(
+                {'error': 'Только менеджер заведения или суперадмин может менять право редактирования.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        config = _get_or_create_config(cafe_id)
+        serializer = IikoEditPolicySerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        config.allow_edit_imported = serializer.validated_data['allow_edit_imported']
+        config.save(update_fields=['allow_edit_imported', 'updated_at'])
+        return Response({
+            'cafe_id': cafe_id,
+            'is_enabled': config.is_enabled,
+            'allow_edit_imported': config.allow_edit_imported,
+        })
+
+
+class IikoWebhookReceiverView(APIView):
+    """
+    Приёмник вебхуков от iikoCloud API.
+    Всегда отвечает HTTP 200 максимально быстро (< 3 секунд), передавая обработку в Celery.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def _verify_auth_token(self, request, config: IikoOrganizationConfig) -> bool:
+        expected = config.webhook_secret
+        if not expected:
+            return True
+
+        auth_header = (request.headers.get('Authorization') or '').strip()
+        if not auth_header:
+            # URL содержит уникальный непредсказуемый UUID webhook_token;
+            # если iikoWeb настроен вручную без authToken, допускаем запрос по валидному webhook_token URL.
+            return True
+
+        token = auth_header[7:].strip() if auth_header.lower().startswith('bearer ') else auth_header
+        return hmac.compare_digest(token, expected)
+
+    def post(self, request, webhook_token):
+        config = IikoOrganizationConfig.objects.select_related('cafe').filter(
+            webhook_token=webhook_token
+        ).first()
+        if config is None:
+            return Response({'error': 'Invalid webhook token'}, status=status.HTTP_404_NOT_FOUND)
+
+        if not self._verify_auth_token(request, config):
+            return Response({'error': 'Unauthorized webhook signature'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        raw_data = request.data
+        events = raw_data if isinstance(raw_data, list) else [raw_data]
+
+        queued_ids = []
+        for item in events:
+            if not isinstance(item, dict):
+                continue
+            event_info = item.get('eventInfo') if isinstance(item.get('eventInfo'), dict) else {}
+            reserve_obj = event_info.get('reserve') if isinstance(event_info.get('reserve'), dict) else {}
+            ext_id = str(event_info.get('id') or reserve_obj.get('id') or '')[:100]
+
+            event = IikoWebhookEvent.objects.create(
+                cafe=config.cafe,
+                event_type=str(item.get('eventType') or '')[:64],
+                correlation_id=str(item.get('correlationId') or '')[:100],
+                external_reserve_id=ext_id,
+                payload=item,
+                status='queued',
+            )
+            process_iiko_webhook_task.delay(event.id)
+            queued_ids.append(event.id)
+
+        return Response({'status': 'ok', 'queued': len(queued_ids)}, status=status.HTTP_200_OK)

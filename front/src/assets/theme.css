@@ -1,0 +1,353 @@
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-app: #f4f6fb;
+  --bg-surface: #ffffff;
+  --bg-surface-2: #f8fafc;
+  --bg-elevated: #ffffff;
+  --bg-hover: #f1f5f9;
+  --bg-input: #ffffff;
+  --bg-navbar: rgba(255, 255, 255, 0.88);
+  --bg-overlay: rgba(15, 23, 42, 0.55);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --border-color: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-text: #4338ca;
+
+  --success: #16a34a;
+  --success-soft: #dcfce7;
+  --success-text: #166534;
+
+  --warning: #d97706;
+  --warning-soft: #fef3c7;
+  --warning-text: #92400e;
+
+  --danger: #dc2626;
+  --danger-soft: #fee2e2;
+  --danger-text: #991b1b;
+
+  --info: #0284c7;
+  --info-soft: #e0f2fe;
+  --info-text: #075985;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.12);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-app: #0b1120;
+  --bg-surface: #111827;
+  --bg-surface-2: #1a2335;
+  --bg-elevated: #1e293b;
+  --bg-hover: #1f2a3d;
+  --bg-input: #0f172a;
+  --bg-navbar: rgba(15, 23, 42, 0.88);
+  --bg-overlay: rgba(2, 6, 23, 0.78);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --border-color: #1f2937;
+  --border-strong: #334155;
+
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.18);
+  --accent-text: #a5b4fc;
+
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.16);
+  --success-text: #86efac;
+
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.16);
+  --warning-text: #fcd34d;
+
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --danger-text: #fca5a5;
+
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.16);
+  --info-text: #7dd3fc;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.6);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+/* Smooth theme transitions */
+body,
+.app,
+.navbar,
+input,
+select,
+textarea {
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+/* Modern scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Global modern polish for existing cards, modals, forms & calendars in BOTH themes */
+.booking-card,
+.cafe-card,
+.user-card,
+.calendar-month,
+.calendar-header,
+.modal-content {
+  background: var(--bg-surface) !important;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+
+.modal,
+.modal-overlay {
+  background: var(--bg-overlay) !important;
+  backdrop-filter: blur(4px);
+}
+
+.modal-header {
+  border-bottom-color: var(--border-color) !important;
+}
+
+.modal-header h2,
+.modal-header h3,
+.page-title,
+.calendar-title,
+.group-title,
+.cafe-info h3,
+.user-info h3,
+.booking-title h3,
+.booking-date {
+  color: var(--text-primary) !important;
+}
+
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  background-color: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+input:not([type='checkbox']):not([type='radio'])::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
+
+input:not([type='checkbox']):not([type='radio']):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Comprehensive dark-mode surface & text adjustments across legacy scoped views */
+[data-theme='dark'] .calendar-container,
+[data-theme='dark'] .calendar-view {
+  background: transparent !important;
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .calendar-day,
+[data-theme='dark'] .day {
+  background: var(--bg-surface-2) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme='dark'] .calendar-day.other-month,
+[data-theme='dark'] .day.other-month {
+  background: rgba(15, 23, 42, 0.45) !important;
+  color: var(--text-muted) !important;
+}
+
+[data-theme='dark'] .calendar-day.today,
+[data-theme='dark'] .day.today {
+  border-color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+
+[data-theme='dark'] .weekday {
+  color: var(--text-muted) !important;
+}
+
+[data-theme='dark'] .booking-details,
+[data-theme='dark'] .event-item,
+[data-theme='dark'] .preview-section,
+[data-theme='dark'] .form-totals,
+[data-theme='dark'] .prepayment-history-block,
+[data-theme='dark'] .iiko-module-box,
+[data-theme='dark'] .iiko-policy-toggle,
+[data-theme='dark'] .comment-section {
+  background: var(--bg-surface-2) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme='dark'] .booking-details p,
+[data-theme='dark'] .details-section p,
+[data-theme='dark'] .price-section p,
+[data-theme='dark'] .event-details p,
+[data-theme='dark'] .booking-main-info p,
+[data-theme='dark'] .cafe-address,
+[data-theme='dark'] .cafe-id,
+[data-theme='dark'] .user-details p,
+[data-theme='dark'] .form-group label,
+[data-theme='dark'] .booking-form label,
+[data-theme='dark'] .iiko-field label,
+[data-theme='dark'] .iiko-main-toggle,
+[data-theme='dark'] .iiko-checkboxes .checkbox-label,
+[data-theme='dark'] .policy-label,
+[data-theme='dark'] .confirmation-content p,
+[data-theme='dark'] .delete-confirm p,
+[data-theme='dark'] .delete-confirm h3,
+[data-theme='dark'] .checkbox-label,
+[data-theme='dark'] .show-cancelled-label {
+  color: var(--text-secondary) !important;
+  border-color: var(--border-color) !important;
+}
+
+[data-theme='dark'] .details-section p strong,
+[data-theme='dark'] .price-section p strong,
+[data-theme='dark'] .event-details strong,
+[data-theme='dark'] .items-title,
+[data-theme='dark'] .item-name,
+[data-theme='dark'] .current-month,
+[data-theme='dark'] .month-title {
+  color: var(--text-primary) !important;
+}
+
+[data-theme='dark'] .items-table,
+[data-theme='dark'] .events-table,
+[data-theme='dark'] .prepayment-history-table,
+[data-theme='dark'] .sections-list,
+[data-theme='dark'] .preview-url {
+  background: var(--bg-surface) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme='dark'] .items-table th,
+[data-theme='dark'] .events-table th,
+[data-theme='dark'] .prepayment-history-table th {
+  background: var(--bg-elevated) !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--border-color) !important;
+}
+
+[data-theme='dark'] .items-table td,
+[data-theme='dark'] .events-table td,
+[data-theme='dark'] .prepayment-history-table td {
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme='dark'] .booking-header:hover,
+[data-theme='dark'] .nav-button:hover,
+[data-theme='dark'] .cancel-button:hover {
+  background: var(--bg-hover) !important;
+}
+
+[data-theme='dark'] .nav-button,
+[data-theme='dark'] .month-button,
+[data-theme='dark'] .close-button {
+  color: var(--text-secondary) !important;
+}
+
+[data-theme='dark'] .cancel-button {
+  border-color: var(--border-strong) !important;
+  color: var(--text-secondary) !important;
+}
+
+[data-theme='dark'] .save-button,
+[data-theme='dark'] .add-button,
+[data-theme='dark'] .submit-button {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+}
+
+[data-theme='dark'] .save-button:hover,
+[data-theme='dark'] .add-button:hover,
+[data-theme='dark'] .submit-button:hover {
+  background: var(--accent-hover) !important;
+}
+
+[data-theme='dark'] .webhook-url-row input {
+  background: var(--bg-input) !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--border-strong) !important;
+}
+
+[data-theme='dark'] .iiko-source-badge,
+[data-theme='dark'] .iiko-card-badge {
+  background: var(--info-soft) !important;
+  color: var(--info-text) !important;
+}
+
+[data-theme='dark'] .iiko-pill {
+  background: var(--bg-elevated) !important;
+  color: var(--text-secondary) !important;
+}
+
+[data-theme='dark'] .iiko-pill.active {
+  background: var(--success-soft) !important;
+  color: var(--success-text) !important;
+}
+
+[data-theme='dark'] .no-bookings,
+[data-theme='dark'] .no-events,
+[data-theme='dark'] .prepayment-history-empty,
+[data-theme='dark'] .loading,
+[data-theme='dark'] .form-text,
+[data-theme='dark'] .info-message {
+  color: var(--text-muted) !important;
+}
+
+[data-theme='dark'] .primary-button {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+}
+
+[data-theme='dark'] .primary-button:hover:not(:disabled) {
+  background: var(--accent-hover) !important;
+}
