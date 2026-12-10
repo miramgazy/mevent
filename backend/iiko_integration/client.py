@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 import requests
 from django.core.cache import cache
 
@@ -23,6 +24,12 @@ class IikoCloudClient:
 
     TOKEN_TTL_SECONDS = 50 * 60
 
+    @staticmethod
+    def normalize_base_url(base_url: str | None) -> str:
+        cleaned = (base_url or 'https://api-ru.iiko.services').strip().rstrip('/')
+        cleaned = re.sub(r'/api(?:/v?\d+)?$', '', cleaned, flags=re.IGNORECASE)
+        return cleaned or 'https://api-ru.iiko.services'
+
     def __init__(
         self,
         api_login: str,
@@ -32,7 +39,7 @@ class IikoCloudClient:
         client_secret: str = '',
     ):
         self.api_login = (api_login or '').strip()
-        self.base_url = (base_url or 'https://api-ru.iiko.services').rstrip('/')
+        self.base_url = self.normalize_base_url(base_url)
         self.timeout = timeout
         self.app_id = (app_id or '').strip()
         self.client_secret = (client_secret or '').strip()
@@ -92,8 +99,7 @@ class IikoCloudClient:
             if not self.use_v2_auth and '/api/v2/access_token' in str(exc):
                 raise IikoApiError(
                     'Этот API-ключ требует авторизацию iikoCloud API v2 (/api/v2/access_token). '
-                    'Укажите поля iiko App ID (appId) и iiko Client Secret (clientSecret) в настройках заведения '
-                    'или в разделе «Системные настройки».',
+                    'Укажите поля iiko App ID (appId) и iiko Client Secret (clientSecret) в настройках этой организации.',
                     exc.status_code,
                     exc.payload,
                 ) from exc
@@ -147,8 +153,11 @@ class IikoCloudClient:
 
         return self._parse_response(response)
 
-    def get_organizations(self) -> list[dict]:
-        data = self._post('/api/1/organizations', {'returnAdditionalInfo': True, 'includeDisabled': False})
+    def get_organizations(self, organization_ids: list[str] | None = None) -> list[dict]:
+        payload: dict = {'returnAdditionalInfo': True, 'includeDisabled': False}
+        if organization_ids:
+            payload['organizationIds'] = [oid for oid in organization_ids if oid]
+        data = self._post('/api/1/organizations', payload)
         return data.get('organizations', [])
 
     def get_terminal_groups(self, organization_ids: list[str]) -> list[dict]:

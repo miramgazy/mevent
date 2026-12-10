@@ -608,7 +608,7 @@ const COLOR_PRESETS = [
 
 const defaultIikoConfig = () => ({
   is_enabled: false,
-  api_base_url: 'https://api-ru.iiko.services',
+  api_base_url: 'https://api-ru.iiko.services/api/1',
   api_login: '',
   app_id: '',
   client_secret: '',

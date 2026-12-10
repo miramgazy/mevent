@@ -102,15 +102,15 @@ class IikoDiscoverView(APIView):
 
     def post(self, request, cafe_id):
         config = _get_or_create_config(cafe_id)
-        api_login = (request.data.get('api_login') or config.get_effective_api_login() or '').strip()
-        api_base_url = (request.data.get('api_base_url') or config.api_base_url or 'https://api-ru.iiko.services').strip()
-        app_id = (request.data.get('app_id') or '').strip()
-        client_secret = (request.data.get('client_secret') or '').strip()
+        api_login = (request.data.get('api_login') or config.get_api_login() or '').strip()
+        api_base_url = (request.data.get('api_base_url') or config.api_base_url or 'https://api-ru.iiko.services/api/1').strip()
+        app_id = (request.data.get('app_id') or config.app_id or '').strip()
+        client_secret = (request.data.get('client_secret') or config.get_client_secret() or '').strip()
         selected_org_id = (request.data.get('iiko_organization_id') or config.iiko_organization_id or '').strip()
 
         if not api_login:
             return Response(
-                {'error': 'Введите iiko API Login (apiKey) в настройках заведения или в «Системных настройках».'},
+                {'error': 'Введите iiko API Login (apiKey) для этой организации перед проверкой подключения.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -121,9 +121,12 @@ class IikoDiscoverView(APIView):
             client_secret=client_secret,
         )
         try:
-            organizations = client.get_organizations()
+            organizations = client.get_organizations([selected_org_id] if selected_org_id else None)
             org_ids = [o['id'] for o in organizations if o.get('id')]
-            target_org_ids = [selected_org_id] if selected_org_id and selected_org_id in org_ids else org_ids[:1]
+            if selected_org_id:
+                target_org_ids = [selected_org_id]
+            else:
+                target_org_ids = org_ids[:1]
 
             terminal_groups = client.get_terminal_groups(target_org_ids) if target_org_ids else []
             tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]

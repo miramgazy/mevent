@@ -6,12 +6,11 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
     api_login = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_api_login = serializers.BooleanField(read_only=True)
     masked_api_login = serializers.SerializerMethodField()
+    has_app_id = serializers.BooleanField(read_only=True)
+    masked_app_id = serializers.SerializerMethodField()
     client_secret = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_client_secret = serializers.BooleanField(read_only=True)
     masked_client_secret = serializers.SerializerMethodField()
-    has_global_api_login = serializers.SerializerMethodField()
-    has_global_app_credentials = serializers.SerializerMethodField()
-    global_app_id = serializers.SerializerMethodField()
     uses_v2_auth = serializers.BooleanField(read_only=True)
     webhook_url = serializers.SerializerMethodField()
     import_mode_choices = serializers.SerializerMethodField()
@@ -27,12 +26,11 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
             'has_api_login',
             'masked_api_login',
             'app_id',
+            'has_app_id',
+            'masked_app_id',
             'client_secret',
             'has_client_secret',
             'masked_client_secret',
-            'has_global_api_login',
-            'has_global_app_credentials',
-            'global_app_id',
             'uses_v2_auth',
             'iiko_organization_id',
             'iiko_organization_name',
@@ -65,11 +63,10 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
             'cafe',
             'has_api_login',
             'masked_api_login',
+            'has_app_id',
+            'masked_app_id',
             'has_client_secret',
             'masked_client_secret',
-            'has_global_api_login',
-            'has_global_app_credentials',
-            'global_app_id',
             'uses_v2_auth',
             'webhook_token',
             'webhook_url',
@@ -83,21 +80,11 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
     def get_masked_api_login(self, obj):
         return obj.masked_api_login()
 
+    def get_masked_app_id(self, obj):
+        return obj.masked_app_id()
+
     def get_masked_client_secret(self, obj):
         return obj.masked_client_secret()
-
-    def get_has_global_api_login(self, _obj):
-        from system_settings.models import SystemSettings
-        return SystemSettings.get_solo().has_iiko_api_login
-
-    def get_has_global_app_credentials(self, _obj):
-        from system_settings.models import SystemSettings
-        sys_cfg = SystemSettings.get_solo()
-        return bool(sys_cfg.iiko_app_id and sys_cfg.has_iiko_client_secret)
-
-    def get_global_app_id(self, _obj):
-        from system_settings.models import SystemSettings
-        return SystemSettings.get_solo().iiko_app_id or ''
 
     def get_webhook_url(self, obj):
         request = self.context.get('request')
@@ -115,11 +102,14 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         api_login = validated_data.pop('api_login', None)
         if api_login:
-            instance.api_login = api_login.strip()
+            instance.set_api_login(api_login)
 
         raw_client_secret = validated_data.pop('client_secret', None)
         if raw_client_secret:
             instance.set_client_secret(raw_client_secret)
+
+        if 'app_id' in validated_data and validated_data['app_id'] is not None:
+            validated_data['app_id'] = validated_data['app_id'].strip()
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)

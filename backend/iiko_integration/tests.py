@@ -628,88 +628,88 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(day_bookings[0]['hall_color'], '#f59e0b')
 
     @patch('iiko_integration.client.requests.post')
-    def test_v2_access_token_uses_app_id_and_encrypted_client_secret(self, mock_post):
-        from system_settings.models import SystemSettings
-
+    def test_v2_access_token_per_organization_base_url_normalization_and_org_id(self, mock_post):
         class _FakeResp:
-            status_code = 200
-            content = b'{"token":"v2-jwt-token-123","correlationId":"corr-v2"}'
+            def __init__(self, payload):
+                self._payload = payload
+                self.status_code = 200
+                self.content = b'{"ok":true}'
 
             def json(self):
-                return {'token': 'v2-jwt-token-123', 'correlationId': 'corr-v2'}
+                return self._payload
 
-        mock_post.return_value = _FakeResp()
+        def _fake_post(url, json=None, headers=None, timeout=20):
+            if url.endswith('/api/v2/access_token'):
+                return _FakeResp({'token': 'v2-jwt-token-123', 'correlationId': 'corr-v2'})
+            if url.endswith('/api/1/organizations'):
+                return _FakeResp({'organizations': [{'id': 'org-uuid-111', 'name': 'Точка 1'}]})
+            if url.endswith('/api/1/terminal_groups'):
+                return _FakeResp({
+                    'terminalGroups': [
+                        {'organizationId': 'org-uuid-111', 'items': [{'id': 'tg-1', 'name': 'Касса 1'}]}
+                    ]
+                })
+            if url.endswith('/api/1/reserve/available_restaurant_sections'):
+                return _FakeResp({'restaurantSections': [{'id': 'sec-1', 'name': 'Зал 1', 'tables': []}]})
+            return _FakeResp({})
 
-        # 1) Сохраняем глобальные apiKey, appId и clientSecret через /api/settings/
+        mock_post.side_effect = _fake_post
+
+        # 1) Сохраняем реквизиты v2 строго на уровне организации с Base URL .../api/1
         self.client.force_authenticate(user=self.superadmin)
-        res_sys = self.client.put(
-            '/api/settings/',
-            {
-                'iiko_api_login': 'global-api-key-5555',
-                'iiko_app_id': '11111111-2222-3333-4444-555555555555',
-                'iiko_client_secret': 'super-global-client-secret-999',
-            },
-            format='json',
-        )
-        self.assertEqual(res_sys.status_code, status.HTTP_200_OK)
-        self.assertTrue(res_sys.data['has_iiko_api_login'])
-        self.assertTrue(res_sys.data['has_iiko_client_secret'])
-        self.assertNotIn('global-api-key-5555', str(res_sys.data))
-        self.assertNotIn('super-global-client-secret-999', str(res_sys.data))
-
-        sys_obj = SystemSettings.get_solo()
-        self.assertNotIn('global-api-key-5555', sys_obj.iiko_api_login_encrypted)
-        self.assertEqual(sys_obj.get_iiko_api_login(), 'global-api-key-5555')
-        self.assertNotIn('super-global-client-secret-999', sys_obj.iiko_client_secret_encrypted)
-        self.assertEqual(sys_obj.get_iiko_client_secret(), 'super-global-client-secret-999')
-
-        # Если у кафе не задан свой api_login — подхватывается глобальный iiko_api_login
-        self.config.api_login = ''
-        self.config.save(update_fields=['api_login'])
-        client_global = self.config.build_client()
-        client_global.get_access_token(force_refresh=True)
-        self.assertEqual(mock_post.call_args.kwargs['json']['apiKey'], 'global-api-key-5555')
-
-        # Возвращаем локальный api_login кафе и проверяем приоритет
-        self.config.api_login = 'test-api-login-secret-1234'
-        self.config.save(update_fields=['api_login'])
-
-        # 2) Клиент организации автоматически подхватывает глобальные appId/clientSecret и бьёт в /api/v2/access_token
-        client = self.config.build_client()
-        token = client.get_access_token(force_refresh=True)
-        self.assertEqual(token, 'v2-jwt-token-123')
-        called_url = mock_post.call_args.args[0]
-        called_json = mock_post.call_args.kwargs['json']
-        self.assertTrue(called_url.endswith('/api/v2/access_token'))
-        self.assertEqual(called_json, {
-            'apiKey': 'test-api-login-secret-1234',
-            'appId': '11111111-2222-3333-4444-555555555555',
-            'clientSecret': 'super-global-client-secret-999',
-        })
-
-        # 3) Переопределение на уровне конкретного кафе через /api/iiko/cafes/<id>/config/
         res_cfg = self.client.put(
             f'/api/iiko/cafes/{self.cafe.id}/config/',
             {
+                'is_enabled': True,
+                'api_base_url': 'https://api-ru.iiko.services/api/1',
+                'api_login': 'cafe-one-api-key-1111',
                 'app_id': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-                'client_secret': 'cafe-specific-secret-777',
+                'client_secret': 'cafe-one-secret-777',
+                'iiko_organization_id': 'org-uuid-111',
             },
             format='json',
         )
         self.assertEqual(res_cfg.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_cfg.data['has_api_login'])
+        self.assertTrue(res_cfg.data['has_app_id'])
         self.assertTrue(res_cfg.data['has_client_secret'])
         self.assertTrue(res_cfg.data['uses_v2_auth'])
-        self.assertNotIn('cafe-specific-secret-777', str(res_cfg.data))
+        self.assertNotIn('cafe-one-api-key-1111', str(res_cfg.data))
+        self.assertNotIn('cafe-one-secret-777', str(res_cfg.data))
 
+        # В БД оба секрета зашифрованы Fernet
         self.config.refresh_from_db()
-        self.assertNotIn('cafe-specific-secret-777', self.config.client_secret_encrypted)
-        client2 = self.config.build_client()
-        client2.get_access_token(force_refresh=True)
-        self.assertEqual(mock_post.call_args.kwargs['json'], {
-            'apiKey': 'test-api-login-secret-1234',
+        self.assertNotIn('cafe-one-api-key-1111', self.config.api_login)
+        self.assertEqual(self.config.get_api_login(), 'cafe-one-api-key-1111')
+        self.assertNotIn('cafe-one-secret-777', self.config.client_secret_encrypted)
+        self.assertEqual(self.config.get_client_secret(), 'cafe-one-secret-777')
+
+        # 2) Другая организация полностью независима и не наследует ключи первой
+        other_cfg = IikoOrganizationConfig.objects.create(cafe=self.other_cafe, is_enabled=True)
+        self.assertEqual(other_cfg.get_api_login(), '')
+        self.assertEqual(other_cfg.get_effective_app_id(), '')
+        self.assertEqual(other_cfg.get_client_secret(), '')
+
+        # 3) Discover использует нормализованный URL (без /api/1/api/v2/...) и передаёт organizationIds
+        res_disc = self.client.post(f'/api/iiko/cafes/{self.cafe.id}/discover/', {}, format='json')
+        self.assertEqual(res_disc.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_disc.data['terminal_groups']), 1)
+
+        called_urls = [call.args[0] for call in mock_post.call_args_list]
+        self.assertIn('https://api-ru.iiko.services/api/v2/access_token', called_urls)
+        self.assertIn('https://api-ru.iiko.services/api/1/organizations', called_urls)
+        self.assertIn('https://api-ru.iiko.services/api/1/terminal_groups', called_urls)
+        for u in called_urls:
+            self.assertNotIn('/api/1/api/', u)
+
+        auth_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/v2/access_token')][0]
+        self.assertEqual(auth_call.kwargs['json'], {
+            'apiKey': 'cafe-one-api-key-1111',
             'appId': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-            'clientSecret': 'cafe-specific-secret-777',
+            'clientSecret': 'cafe-one-secret-777',
         })
+        orgs_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/1/organizations')][0]
+        self.assertEqual(orgs_call.kwargs['json']['organizationIds'], ['org-uuid-111'])
 
         # 4) Менеджер кафе по-прежнему НЕ получает секреты через /schedule/
         self.client.force_authenticate(user=self.manager)
@@ -717,4 +717,5 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(res_sched.status_code, status.HTTP_200_OK)
         self.assertNotIn('app_id', res_sched.data)
         self.assertNotIn('client_secret', res_sched.data)
-        self.assertNotIn('cafe-specific-secret-777', str(res_sched.data))
+        self.assertNotIn('cafe-one-api-key-1111', str(res_sched.data))
+        self.assertNotIn('cafe-one-secret-777', str(res_sched.data))

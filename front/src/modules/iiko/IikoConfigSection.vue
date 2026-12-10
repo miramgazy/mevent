@@ -8,7 +8,7 @@
           @change="updateField('is_enabled', $event.target.checked)"
         />
         <span>
-          <strong>Интеграция с iikoCloud (iikoWeb)</strong>
+          <strong>Интеграция iiko Cloud API (Transport)</strong>
         </span>
       </label>
       <span v-if="modelValue.is_enabled" class="iiko-pill active">
@@ -19,12 +19,12 @@
 
     <div v-if="modelValue.is_enabled" class="iiko-fields">
       <div class="iiko-field">
-        <label>URL кластера iikoCloud API</label>
+        <label>iiko API Base URL</label>
         <input
           type="url"
           :value="modelValue.api_base_url"
           @input="updateField('api_base_url', $event.target.value)"
-          placeholder="https://api-ru.iiko.services"
+          placeholder="https://api-ru.iiko.services/api/1"
         />
       </div>
 
@@ -32,77 +32,76 @@
         <label>
           <span>iiko API Login (<code>apiKey</code>)</span>
           <span v-if="meta.has_api_login" class="key-saved-badge">
-            <i class="fas fa-check-circle"></i> сохранён ({{ meta.masked_api_login }})
-          </span>
-          <span v-else-if="meta.has_global_api_login" class="global-hint-inline">
-            используется глобальный apiKey
+            <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_api_login }})
           </span>
         </label>
-        <input
-          type="password"
-          :value="modelValue.api_login"
-          @input="updateField('api_login', $event.target.value)"
-          :placeholder="
-            meta.has_api_login
-              ? 'Оставьте пустым, чтобы не менять ключ'
-              : meta.has_global_api_login
-              ? 'Оставьте пустым для глобального apiKey из Системных настроек'
-              : 'Вставьте iiko API Login (apiKey) из iikoWeb'
-          "
-          autocomplete="new-password"
-        />
-      </div>
-
-      <div class="iiko-v2-box">
-        <div class="iiko-v2-head">
-          <strong>Авторизация iikoCloud API v2 (<code>/api/v2/access_token</code>)</strong>
-          <span v-if="meta.has_global_app_credentials && !modelValue.app_id && !meta.has_client_secret" class="global-badge">
-            <i class="fas fa-globe"></i> используются глобальные настройки
-          </span>
-        </div>
-        <p class="iiko-hint">
-          Обязательно для новых API-ключей iikoCloud. Можно задать один раз глобально в «Системных настройках» или переопределить для этого заведения ниже.
-        </p>
-
-        <div class="iiko-field">
-          <label>
-            <span>iiko App ID (<code>appId</code>)</span>
-            <span v-if="!modelValue.app_id && meta.global_app_id" class="global-hint-inline">
-              глобальный: {{ meta.global_app_id }}
-            </span>
-          </label>
+        <div class="secret-input-wrap">
           <input
-            type="text"
-            :value="modelValue.app_id"
-            @input="updateField('app_id', $event.target.value)"
-            :placeholder="meta.global_app_id ? 'Оставьте пустым для глобального appId' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'"
-          />
-        </div>
-
-        <div class="iiko-field">
-          <label>
-            <span>iiko Client Secret (<code>clientSecret</code>)</span>
-            <span v-if="meta.has_client_secret" class="key-saved-badge">
-              <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_client_secret }})
-            </span>
-            <span v-else-if="meta.has_global_app_credentials" class="global-hint-inline">
-              используется глобальный секрет
-            </span>
-          </label>
-          <input
-            type="password"
-            :value="modelValue.client_secret"
-            @input="updateField('client_secret', $event.target.value)"
-            :placeholder="
-              meta.has_client_secret
-                ? 'Оставьте пустым, чтобы не менять секрет'
-                : meta.has_global_app_credentials
-                ? 'Оставьте пустым для глобального clientSecret'
-                : 'Вставьте clientSecret из портала разработчика iiko'
-            "
+            :type="showApiLogin ? 'text' : 'password'"
+            :value="modelValue.api_login"
+            @input="updateField('api_login', $event.target.value)"
+            :placeholder="meta.has_api_login ? 'Оставьте пустым, чтобы не менять apiKey' : 'Вставьте iiko API Login (apiKey) из iikoWeb'"
             autocomplete="new-password"
           />
+          <button type="button" class="eye-btn" @click="showApiLogin = !showApiLogin" tabindex="-1">
+            <i :class="showApiLogin ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+          </button>
         </div>
+      </div>
+
+      <div class="iiko-field">
+        <label>
+          <span>iiko App ID (<code>appId</code>)</span>
+          <span v-if="meta.has_app_id" class="key-saved-badge">
+            <i class="fas fa-check-circle"></i> задан
+          </span>
+        </label>
+        <div class="secret-input-wrap">
+          <input
+            :type="showAppId ? 'text' : 'password'"
+            :value="modelValue.app_id"
+            @input="updateField('app_id', $event.target.value)"
+            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            autocomplete="off"
+          />
+          <button type="button" class="eye-btn" @click="showAppId = !showAppId" tabindex="-1">
+            <i :class="showAppId ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="iiko-field">
+        <label>
+          <span>iiko Client Secret (<code>clientSecret</code>)</span>
+          <span v-if="meta.has_client_secret" class="key-saved-badge">
+            <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_client_secret }})
+          </span>
+        </label>
+        <div class="secret-input-wrap">
+          <input
+            :type="showClientSecret ? 'text' : 'password'"
+            :value="modelValue.client_secret"
+            @input="updateField('client_secret', $event.target.value)"
+            :placeholder="meta.has_client_secret ? 'Оставьте пустым, чтобы не менять clientSecret' : 'Вставьте clientSecret из портала разработчика iiko'"
+            autocomplete="new-password"
+          />
+          <button type="button" class="eye-btn" @click="showClientSecret = !showClientSecret" tabindex="-1">
+            <i :class="showClientSecret ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="iiko-field">
+        <label>iiko Organization ID (<code>organizationId</code>)</label>
+        <input
+          type="text"
+          :value="modelValue.iiko_organization_id"
+          @input="updateField('iiko_organization_id', $event.target.value)"
+          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+        />
+        <small class="iiko-hint">
+          Укажите UUID организации из iikoCloud. Если оставить пустым — список доступных организаций загрузится при проверке подключения.
+        </small>
       </div>
 
       <div v-if="cafeId" class="iiko-action-row">
@@ -118,27 +117,17 @@
       </div>
       <p v-else class="iiko-hint">
         <i class="fas fa-info-circle"></i>
-        После создания кафе станут доступны автозагрузка организаций/залов, регистрация вебхука и синхронизация.
+        После создания кафе станут доступны проверка подключения, загрузка залов/столов, регистрация вебхука и синхронизация.
       </p>
 
       <div v-if="discoveredOrgs.length" class="iiko-field">
-        <label>Выберите организацию из iikoCloud</label>
+        <label>Найденные организации в iikoCloud</label>
         <select :value="modelValue.iiko_organization_id" @change="onSelectOrganization($event.target.value)">
           <option value="">— Выберите организацию —</option>
           <option v-for="org in discoveredOrgs" :key="org.id" :value="org.id">
             {{ org.name }} ({{ org.id }})
           </option>
         </select>
-      </div>
-
-      <div class="iiko-field">
-        <label>ID организации в iikoCloud (UUID)</label>
-        <input
-          type="text"
-          :value="modelValue.iiko_organization_id"
-          @input="updateField('iiko_organization_id', $event.target.value)"
-          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-        />
       </div>
 
       <div v-if="discoveredTerminals.length" class="iiko-field">
@@ -316,11 +305,10 @@ export default {
     const meta = ref({
       has_api_login: false,
       masked_api_login: '',
+      has_app_id: false,
+      masked_app_id: '',
       has_client_secret: false,
       masked_client_secret: '',
-      has_global_api_login: false,
-      has_global_app_credentials: false,
-      global_app_id: '',
       uses_v2_auth: false,
       webhook_url: '',
       webhook_registered_at: null,
@@ -329,6 +317,11 @@ export default {
       last_error: '',
       restaurant_sections_cache: [],
     })
+
+    const showApiLogin = ref(false)
+    const showAppId = ref(false)
+    const showClientSecret = ref(false)
+
     const discoveredOrgs = ref([])
     const discoveredTerminals = ref([])
     const discoveredSections = ref([])
@@ -349,7 +342,6 @@ export default {
     const usesV2Display = computed(() => {
       return Boolean(
         meta.value.uses_v2_auth ||
-        meta.value.has_global_app_credentials ||
         (props.modelValue.app_id && (props.modelValue.client_secret || meta.value.has_client_secret))
       )
     })
@@ -393,11 +385,10 @@ export default {
         meta.value = {
           has_api_login: false,
           masked_api_login: '',
+          has_app_id: false,
+          masked_app_id: '',
           has_client_secret: false,
           masked_client_secret: '',
-          has_global_api_login: false,
-          has_global_app_credentials: false,
-          global_app_id: '',
           uses_v2_auth: false,
           webhook_url: '',
           webhook_registered_at: null,
@@ -412,24 +403,23 @@ export default {
       try {
         const data = await iikoApi.getConfig(cafeId)
         meta.value = {
-          has_api_login: data.has_api_login,
-          masked_api_login: data.masked_api_login,
+          has_api_login: Boolean(data.has_api_login),
+          masked_api_login: data.masked_api_login || '',
+          has_app_id: Boolean(data.has_app_id),
+          masked_app_id: data.masked_app_id || '',
           has_client_secret: Boolean(data.has_client_secret),
           masked_client_secret: data.masked_client_secret || '',
-          has_global_api_login: Boolean(data.has_global_api_login),
-          has_global_app_credentials: Boolean(data.has_global_app_credentials),
-          global_app_id: data.global_app_id || '',
           uses_v2_auth: Boolean(data.uses_v2_auth),
-          webhook_url: data.webhook_url,
+          webhook_url: data.webhook_url || '',
           webhook_registered_at: data.webhook_registered_at,
           last_sync_at: data.last_sync_at,
           last_webhook_at: data.last_webhook_at,
-          last_error: data.last_error,
+          last_error: data.last_error || '',
           restaurant_sections_cache: data.restaurant_sections_cache || [],
         }
         emit('update:modelValue', {
           is_enabled: Boolean(data.is_enabled),
-          api_base_url: data.api_base_url || 'https://api-ru.iiko.services',
+          api_base_url: data.api_base_url || 'https://api-ru.iiko.services/api/1',
           api_login: '',
           app_id: data.app_id || '',
           client_secret: '',
@@ -474,11 +464,16 @@ export default {
 
         if (!props.modelValue.iiko_organization_id && discoveredOrgs.value.length === 1) {
           onSelectOrganization(discoveredOrgs.value[0].id)
+        } else if (props.modelValue.iiko_organization_id) {
+          const matchedOrg = discoveredOrgs.value.find((o) => o.id === props.modelValue.iiko_organization_id)
+          if (matchedOrg && matchedOrg.name) {
+            updateField('iiko_organization_name', matchedOrg.name)
+          }
         }
         if (!props.modelValue.terminal_group_id && discoveredTerminals.value.length === 1) {
           updateField('terminal_group_id', discoveredTerminals.value[0].id)
         }
-        statusMessage.value = `Подключение успешно: найдено организаций — ${discoveredOrgs.value.length}, залов — ${discoveredSections.value.length}.`
+        statusMessage.value = `Подключение успешно: найдено организаций — ${discoveredOrgs.value.length}, терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.`
       } catch (err) {
         errorMessage.value = err.response?.data?.error || 'Ошибка подключения к iikoCloud'
       } finally {
@@ -492,13 +487,15 @@ export default {
       statusMessage.value = ''
       errorMessage.value = ''
       try {
-        // Сначала сохраняем текущие настройки перед регистрацией вебхука
         await iikoApi.saveConfig(props.cafeId, props.modelValue)
         const res = await iikoApi.registerWebhook(props.cafeId)
         if (res.config) {
           meta.value.webhook_registered_at = res.config.webhook_registered_at
           meta.value.has_api_login = res.config.has_api_login
           meta.value.masked_api_login = res.config.masked_api_login
+          meta.value.has_client_secret = res.config.has_client_secret
+          meta.value.masked_client_secret = res.config.masked_client_secret
+          meta.value.uses_v2_auth = res.config.uses_v2_auth
           meta.value.last_error = ''
         }
         statusMessage.value = res.message || 'Вебхук зарегистрирован в iikoCloud.'
@@ -563,6 +560,9 @@ export default {
 
     return {
       meta,
+      showApiLogin,
+      showAppId,
+      showClientSecret,
       discoveredOrgs,
       discoveredTerminals,
       availableSections,
@@ -592,47 +592,9 @@ export default {
 <style scoped>
 .iiko-module-box {
   border: 1px solid var(--border-color, #d9e2ec);
-  border-radius: 8px;
-  padding: 1rem;
+  border-radius: 10px;
+  padding: 1.1rem;
   background: var(--bg-surface-2, #f8fafc);
-}
-
-.iiko-v2-box {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 0.85rem;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #cbd5e1);
-  background: var(--bg-surface, #ffffff);
-}
-
-.iiko-v2-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  font-size: 0.88rem;
-  color: var(--text-primary, #1e293b);
-}
-
-.global-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.74rem;
-  font-weight: 600;
-  padding: 0.18rem 0.55rem;
-  border-radius: 999px;
-  background: var(--accent-soft, rgba(79, 70, 229, 0.12));
-  color: var(--accent-text, #4f46e5);
-}
-
-.global-hint-inline {
-  font-size: 0.76rem;
-  color: var(--accent-text, #4f46e5);
-  font-weight: 500;
 }
 
 .iiko-toggle-header {
@@ -640,6 +602,7 @@ export default {
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
+  flex-wrap: wrap;
 }
 
 .iiko-main-toggle {
@@ -647,35 +610,38 @@ export default {
   align-items: center;
   gap: 0.5rem;
   cursor: pointer;
-  color: #1e293b;
+  color: var(--text-primary, #1e293b);
 }
 
 .iiko-main-toggle input[type='checkbox'] {
   width: 1.15rem;
   height: 1.15rem;
+  accent-color: var(--accent, #4f46e5);
 }
 
 .iiko-pill {
   font-size: 0.75rem;
   font-weight: 600;
-  padding: 0.2rem 0.6rem;
+  padding: 0.22rem 0.65rem;
   border-radius: 999px;
-  background: #e2e8f0;
-  color: #475569;
+  background: var(--bg-surface, #e2e8f0);
+  color: var(--text-muted, #475569);
+  border: 1px solid var(--border-color, transparent);
 }
 
 .iiko-pill.active {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--success-soft, #dcfce7);
+  color: var(--success-text, #166534);
+  border-color: transparent;
 }
 
 .iiko-fields {
   margin-top: 1rem;
   padding-top: 1rem;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--border-color, #e2e8f0);
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.9rem;
 }
 
 .iiko-field {
@@ -685,9 +651,9 @@ export default {
 }
 
 .iiko-field label {
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 500;
-  color: var(--text-primary, #334155);
+  color: var(--text-secondary, #334155);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -697,18 +663,55 @@ export default {
 
 .iiko-field input,
 .iiko-field select {
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--border-color, #cbd5e1);
-  border-radius: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.68rem 0.8rem;
+  border: 1px solid var(--border-strong, var(--border-color, #cbd5e1));
+  border-radius: 8px;
   font-size: 0.92rem;
-  background: var(--bg-input, #fff);
+  background: var(--bg-input, var(--bg-surface, #fff));
   color: var(--text-primary, #1e293b);
 }
 
+.iiko-field input:focus,
+.iiko-field select:focus {
+  outline: none;
+  border-color: var(--accent, #4f46e5);
+}
+
+.secret-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.secret-input-wrap input {
+  padding-right: 2.6rem;
+}
+
+.eye-btn {
+  position: absolute;
+  right: 0.5rem;
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+}
+
+.eye-btn:hover {
+  color: var(--text-primary, #1e293b);
+  background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+}
+
 .key-saved-badge {
-  font-size: 0.78rem;
-  color: #16a34a;
-  font-weight: 500;
+  font-size: 0.76rem;
+  color: var(--success-text, #16a34a);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
 }
 
 .iiko-checkboxes {
@@ -721,22 +724,28 @@ export default {
 .iiko-checkboxes .checkbox-label {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.9rem;
-  color: #334155;
+  gap: 0.55rem;
+  font-size: 0.88rem;
+  color: var(--text-primary, #334155);
   cursor: pointer;
+}
+
+.iiko-checkboxes input[type='checkbox'] {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent, #4f46e5);
 }
 
 .sections-list {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  max-height: 140px;
+  max-height: 160px;
   overflow-y: auto;
-  padding: 0.5rem;
-  background: #fff;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
+  padding: 0.6rem;
+  background: var(--bg-surface, #fff);
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 8px;
 }
 
 .section-item {
@@ -744,25 +753,31 @@ export default {
   align-items: center;
   gap: 0.5rem;
   font-size: 0.88rem;
+  color: var(--text-primary, #1e293b);
 }
 
 .iiko-action-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.55rem;
 }
 
 .iiko-btn {
   border: none;
-  border-radius: 4px;
-  padding: 0.55rem 0.9rem;
+  border-radius: 8px;
+  padding: 0.58rem 0.95rem;
   font-size: 0.86rem;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
   color: #fff;
+  transition: filter 0.15s ease;
+}
+
+.iiko-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .iiko-btn:disabled {
@@ -784,32 +799,38 @@ export default {
 
 .iiko-btn.small {
   background: #334155;
-  padding: 0.55rem 0.75rem;
+  padding: 0.58rem 0.8rem;
 }
 
 .iiko-webhook-block {
   margin-top: 0.25rem;
-  padding-top: 0.75rem;
-  border-top: 1px dashed #cbd5e1;
+  padding-top: 0.85rem;
+  border-top: 1px dashed var(--border-strong, var(--border-color, #cbd5e1));
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
 }
 
+.iiko-webhook-block > label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary, #334155);
+}
+
 .webhook-url-row {
   display: flex;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 .webhook-url-row input {
   flex: 1;
   font-family: monospace;
   font-size: 0.82rem;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: #f1f5f9;
-  color: #334155;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 8px;
+  background: var(--bg-surface, #f1f5f9);
+  color: var(--text-secondary, #334155);
 }
 
 .iiko-status-meta {
@@ -817,38 +838,39 @@ export default {
   flex-direction: column;
   gap: 0.2rem;
   font-size: 0.8rem;
-  color: #64748b;
+  color: var(--text-muted, #64748b);
 }
 
 .iiko-hint {
   margin: 0;
-  font-size: 0.82rem;
-  color: #64748b;
+  font-size: 0.8rem;
+  color: var(--text-muted, #64748b);
 }
 
 .iiko-msg {
-  font-size: 0.84rem;
-  padding: 0.55rem 0.75rem;
-  border-radius: 4px;
+  font-size: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
 }
 
 .iiko-msg.success {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--success-soft, #dcfce7);
+  color: var(--success-text, #166534);
 }
 
 .iiko-msg.error {
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--danger-soft, #fee2e2);
+  color: var(--danger-text, #991b1b);
 }
 
 .link-btn {
   background: none;
   border: none;
-  color: #2563eb;
+  color: var(--accent-text, #2563eb);
   cursor: pointer;
   padding: 0;
   font-size: 0.84rem;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -858,36 +880,37 @@ export default {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.78rem;
-  background: #fff;
+  background: var(--bg-surface, #fff);
+  color: var(--text-primary, #1e293b);
 }
 
 .events-table th,
 .events-table td {
-  border: 1px solid #e2e8f0;
-  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--border-color, #e2e8f0);
+  padding: 0.4rem 0.5rem;
   text-align: left;
 }
 
 .ev-badge {
-  padding: 0.12rem 0.4rem;
+  padding: 0.14rem 0.45rem;
   border-radius: 4px;
   font-weight: 600;
   font-size: 0.72rem;
 }
 
 .ev-badge.processed {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--success-soft, #dcfce7);
+  color: var(--success-text, #166534);
 }
 
 .ev-badge.ignored {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--bg-surface-2, #f1f5f9);
+  color: var(--text-muted, #475569);
 }
 
 .ev-badge.failed {
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--danger-soft, #fee2e2);
+  color: var(--danger-text, #991b1b);
 }
 
 .ev-badge.queued {
@@ -896,7 +919,7 @@ export default {
 }
 
 .ev-error {
-  max-width: 160px;
+  max-width: 180px;
   word-break: break-word;
 }
 </style>

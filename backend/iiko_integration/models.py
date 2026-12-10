@@ -26,14 +26,13 @@ class IikoOrganizationConfig(models.Model):
     is_enabled = models.BooleanField(default=False, verbose_name='Модуль включён')
     api_base_url = models.URLField(
         max_length=255,
-        default='https://api-ru.iiko.services',
-        verbose_name='URL iikoCloud API',
+        default='https://api-ru.iiko.services/api/1',
+        verbose_name='iiko API Base URL',
     )
-    api_login = models.CharField(
-        max_length=255,
+    api_login = models.TextField(
         blank=True,
         default='',
-        verbose_name='API Key / apiLogin (ключ заведения iikoCloud)',
+        verbose_name='Зашифрованный iiko API Login (apiKey)',
     )
     app_id = models.CharField(
         max_length=64,
@@ -120,16 +119,34 @@ class IikoOrganizationConfig(models.Model):
         status = 'вкл' if self.is_enabled else 'выкл'
         return f"iikoCloud: {self.cafe.name} ({status})"
 
+    def set_api_login(self, raw_api_key: str):
+        self.api_login = encrypt_secret((raw_api_key or '').strip())
+
+    def get_api_login(self) -> str:
+        raw = (self.api_login or '').strip()
+        if not raw:
+            return ''
+        if raw.startswith('gAAAA'):
+            decrypted = decrypt_secret(raw)
+            if decrypted:
+                return decrypted
+        return raw
+
     @property
     def has_api_login(self) -> bool:
         return bool(self.api_login)
 
     def masked_api_login(self) -> str:
-        if not self.api_login:
-            return ''
-        if len(self.api_login) <= 8:
-            return '****'
-        return f"{self.api_login[:4]}••••{self.api_login[-4:]}"
+        plain = self.get_api_login()
+        return mask_secret(plain) if plain else ('••••••••' if self.api_login else '')
+
+    @property
+    def has_app_id(self) -> bool:
+        return bool((self.app_id or '').strip())
+
+    def masked_app_id(self) -> str:
+        plain = (self.app_id or '').strip()
+        return mask_secret(plain) if plain else ''
 
     def set_client_secret(self, raw_secret: str):
         self.client_secret_encrypted = encrypt_secret((raw_secret or '').strip())
@@ -146,23 +163,13 @@ class IikoOrganizationConfig(models.Model):
         return mask_secret(plain) if plain else ('••••••••' if self.client_secret_encrypted else '')
 
     def get_effective_api_login(self) -> str:
-        if self.api_login and self.api_login.strip():
-            return self.api_login.strip()
-        from system_settings.models import SystemSettings
-        return SystemSettings.get_solo().get_iiko_api_login()
+        return self.get_api_login()
 
     def get_effective_app_id(self) -> str:
-        if self.app_id and self.app_id.strip():
-            return self.app_id.strip()
-        from system_settings.models import SystemSettings
-        return (SystemSettings.get_solo().iiko_app_id or '').strip()
+        return (self.app_id or '').strip()
 
     def get_effective_client_secret(self) -> str:
-        local_secret = self.get_client_secret()
-        if local_secret:
-            return local_secret
-        from system_settings.models import SystemSettings
-        return SystemSettings.get_solo().get_iiko_client_secret()
+        return self.get_client_secret()
 
     @property
     def uses_v2_auth(self) -> bool:
@@ -170,10 +177,10 @@ class IikoOrganizationConfig(models.Model):
 
     def build_client(self, api_login=None, api_base_url=None, app_id=None, client_secret=None):
         from .client import IikoCloudClient
-        effective_api_login = (api_login or '').strip() or self.get_effective_api_login()
+        effective_api_login = (api_login or '').strip() or self.get_api_login()
         effective_base_url = (api_base_url or '').strip() or self.api_base_url
         effective_app_id = (app_id or '').strip() or self.get_effective_app_id()
-        effective_secret = (client_secret or '').strip() or self.get_effective_client_secret()
+        effective_secret = (client_secret or '').strip() or self.get_client_secret()
         return IikoCloudClient(
             api_login=effective_api_login,
             base_url=effective_base_url,
