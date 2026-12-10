@@ -22,7 +22,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mevent}
       POSTGRES_USER: ${POSTGRES_USER:-mevent}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     deploy:
@@ -71,8 +71,8 @@ services:
     environment:
       RUN_MIGRATIONS: "true"
       WAIT_FOR_DB: "true"
-      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY is required}
+      SECRET_KEY: ${SECRET_KEY:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       DEBUG: ${DEBUG:-False}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-mevent.kz,www.mevent.kz,localhost,127.0.0.1,backend}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://mevent.kz,https://www.mevent.kz}
@@ -87,7 +87,7 @@ services:
       JWT_REFRESH_TOKEN_DAYS: ${JWT_REFRESH_TOKEN_DAYS:-365}
       DB_NAME: ${POSTGRES_DB:-mevent}
       DB_USER: ${POSTGRES_USER:-mevent}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-}
       DB_HOST: db
       DB_PORT: "5432"
       REDIS_URL: redis://redis:6379/1
@@ -132,8 +132,8 @@ services:
     environment:
       RUN_MIGRATIONS: "false"
       WAIT_FOR_DB: "true"
-      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
-      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY is required}
+      SECRET_KEY: ${SECRET_KEY:-}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       DEBUG: ${DEBUG:-False}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-mevent.kz,www.mevent.kz,localhost,127.0.0.1,backend}
       LANGUAGE_CODE: ${LANGUAGE_CODE:-ru-ru}
@@ -141,7 +141,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_NAME: ${POSTGRES_DB:-mevent}
       DB_USER: ${POSTGRES_USER:-mevent}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-}
       DB_HOST: db
       DB_PORT: "5432"
       REDIS_URL: redis://redis:6379/1
