@@ -23,6 +23,27 @@
                     <i class="fas fa-chevron-right"></i>
                 </button>
             </div>
+            <div v-if="halls.length" class="public-hall-filter">
+                <button
+                    type="button"
+                    :class="['public-hall-pill', { active: selectedHallId === null }]"
+                    @click="selectedHallId = null"
+                >
+                    Все залы
+                </button>
+                <button
+                    v-for="hall in halls"
+                    :key="hall.id"
+                    type="button"
+                    :class="['public-hall-pill', { active: selectedHallId === hall.id }]"
+                    :style="selectedHallId === hall.id ? { borderColor: hall.color, backgroundColor: hall.color + '22' } : {}"
+                    @click="selectedHallId = hall.id"
+                >
+                    <span class="public-hall-dot" :style="{ backgroundColor: hall.color }"></span>
+                    <span>{{ hall.name }}</span>
+                    <span v-if="hall.capacity" class="public-hall-cap">({{ hall.capacity }})</span>
+                </button>
+            </div>
         </div>
 
         <div class="calendar-container">
@@ -55,8 +76,11 @@
                             <div v-for="(booking, index) in day.bookings.filter(b => b.status !== 'cancelled')" 
                                  :key="index"
                                  class="booking-item"
-                                 :class="booking.status">
+                                 :class="[booking.status, { 'has-hall-color': Boolean(booking.hall_color) }]"
+                                 :style="booking.hall_color ? { backgroundColor: booking.hall_color, color: '#ffffff' } : {}"
+                                 :title="booking.hall_name ? `${booking.time} · ${booking.hall_name}` : booking.time">
                                 <span class="booking-time">{{ booking.time }}</span>
+                                <span v-if="booking.hall_name" class="booking-hall-label">{{ booking.hall_name }}</span>
                             </div>
                         </div>
                     </div>
@@ -84,6 +108,9 @@ export default {
         const currentDate = ref(new Date())
         const bookings = ref({})
         const cafeInfo = ref(null)
+        const selectedHallId = ref(null)
+
+        const halls = computed(() => cafeInfo.value?.halls || [])
 
         const weekDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 
@@ -163,7 +190,9 @@ export default {
         const getBookingsForDate = (date) => {
             // Форматируем дату в YYYY-MM-DD с учетом временной зоны
             const dateStr = date.toLocaleDateString('sv').split('T')[0] // sv локаль даёт формат YYYY-MM-DD
-            return bookings.value[dateStr] || []
+            const list = bookings.value[dateStr] || []
+            if (selectedHallId.value === null) return list
+            return list.filter((b) => b.hall_id === selectedHallId.value)
         }
 
         const fetchCafeInfo = async () => {
@@ -215,7 +244,8 @@ export default {
                     cafeInfo.value = {
                         name: response.data.name,
                         instagram_account: response.data.instagram_account,
-                        logo_link: response.data.logo_link
+                        logo_link: response.data.logo_link,
+                        halls: response.data.halls || cafeInfo.value?.halls || []
                     }
                 }
             } catch (err) {
@@ -259,6 +289,8 @@ export default {
             currentYear,
             calendarDays,
             cafeInfo,
+            halls,
+            selectedHallId,
             isToday,
             previousMonth,
             nextMonth,
@@ -476,6 +508,63 @@ export default {
 .booking-time {
     font-weight: 600;
     text-align: center;
+    flex-shrink: 0;
+}
+
+.booking-hall-label {
+    margin-left: 4px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.public-hall-filter {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-top: 0.75rem;
+    margin-top: 0.5rem;
+    border-top: 1px solid var(--border-color, #e2e8f0);
+}
+
+.public-hall-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.8rem;
+    border-radius: 999px;
+    border: 1.5px solid var(--border-color, #cbd5e1);
+    background: var(--bg-surface-2, #f8fafc);
+    color: var(--text-primary, #1e293b);
+    font-size: 0.84rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.public-hall-pill:hover {
+    border-color: var(--accent, #4f46e5);
+}
+
+.public-hall-pill.active {
+    border-color: var(--accent, #4f46e5);
+    background: var(--accent-soft, rgba(79, 70, 229, 0.12));
+    font-weight: 600;
+}
+
+.public-hall-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.public-hall-cap {
+    font-size: 0.76rem;
+    opacity: 0.72;
 }
 
 .cafe-info {

@@ -128,7 +128,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     logging: *default-logging
-    command: celery -A mevent worker --loglevel=info --concurrency=1 --max-tasks-per-child=200 --without-gossip --without-mingle
+    command: celery -A mevent worker --beat --schedule=/tmp/celerybeat-schedule --loglevel=info --concurrency=1 --max-tasks-per-child=200 --without-gossip --without-mingle
     environment:
       RUN_MIGRATIONS: "false"
       WAIT_FOR_DB: "true"

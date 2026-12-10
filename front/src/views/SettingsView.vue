@@ -32,6 +32,14 @@
         <i class="fas fa-envelope"></i>
         <span>Настройки Email (SMTP)</span>
       </button>
+      <button
+        type="button"
+        :class="['tab-btn', { active: activeTab === 'iiko' }]"
+        @click="activeTab = 'iiko'"
+      >
+        <i class="fas fa-plug"></i>
+        <span>iikoCloud API v2</span>
+      </button>
     </div>
 
     <div v-if="loading" class="state-card">
@@ -240,7 +248,7 @@
     </div>
 
     <!-- ==================== EMAIL SMTP TAB ==================== -->
-    <div v-else class="tab-content">
+    <div v-else-if="activeTab === 'email'" class="tab-content">
       <form @submit.prevent="saveSettings" class="settings-card">
         <div class="card-header">
           <div>
@@ -362,6 +370,76 @@
         </div>
       </form>
     </div>
+
+    <!-- ==================== IIKO API V2 TAB ==================== -->
+    <div v-else-if="activeTab === 'iiko'" class="tab-content">
+      <form @submit.prevent="saveSettings" class="settings-card">
+        <div class="card-header">
+          <div>
+            <h2>iikoCloud API v2 (<code>/api/v2/access_token</code>)</h2>
+            <p class="card-desc">
+              Укажите глобальные реквизиты приложения из портала разработчика iiko (<code>appId</code> и <code>clientSecret</code>).
+              Они будут автоматически использоваться всеми организациями при авторизации в iikoCloud v2, если для конкретного кафе не заданы свои.
+            </p>
+          </div>
+          <span v-if="form.iiko_app_id && meta.has_iiko_client_secret" class="encrypted-badge">
+            <i class="fas fa-check-circle"></i> API v2 готов
+          </span>
+        </div>
+
+        <div class="form-grid">
+          <div class="field full">
+            <label>iiko App ID (<code>appId</code>)</label>
+            <input
+              type="text"
+              v-model.trim="form.iiko_app_id"
+              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            />
+          </div>
+
+          <div class="field full">
+            <label>
+              <span>iiko Client Secret (<code>clientSecret</code>)</span>
+              <span v-if="meta.has_iiko_client_secret" class="encrypted-badge">
+                <i class="fas fa-lock"></i>
+                зашифрован ({{ meta.masked_iiko_client_secret }})
+              </span>
+            </label>
+            <div class="secret-input-wrap">
+              <input
+                :type="showIikoSecret ? 'text' : 'password'"
+                v-model="form.iiko_client_secret"
+                :placeholder="
+                  meta.has_iiko_client_secret
+                    ? 'Оставьте пустым, чтобы сохранить текущий секрет'
+                    : 'Вставьте clientSecret из iiko Developer Portal'
+                "
+                autocomplete="new-password"
+              />
+              <button type="button" class="eye-btn" @click="showIikoSecret = !showIikoSecret">
+                <i :class="showIikoSecret ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <button type="submit" class="btn-primary ml-auto" :disabled="saving">
+            <i :class="saving ? 'fas fa-spinner fa-spin' : 'fas fa-save'"></i>
+            {{ saving ? 'Сохранение...' : 'Сохранить настройки iiko v2' }}
+          </button>
+        </div>
+
+        <div v-if="iikoError" class="alert error">
+          <i class="fas fa-exclamation-circle"></i>
+          <span>{{ iikoError }}</span>
+        </div>
+        <div v-if="iikoMessage" class="alert success">
+          <i class="fas fa-check-circle"></i>
+          <span>{{ iikoMessage }}</span>
+        </div>
+      </form>
+    </div>
   </div>
 </template>
 
@@ -379,11 +457,14 @@ const sendingTestEmail = ref(false)
 
 const showWabaToken = ref(false)
 const showEmailPass = ref(false)
+const showIikoSecret = ref(false)
 
 const wabaMessage = ref('')
 const wabaError = ref('')
 const emailMessage = ref('')
 const emailError = ref('')
+const iikoMessage = ref('')
+const iikoError = ref('')
 const testEmailRecipient = ref('')
 
 const templateSearch = ref('')
@@ -406,6 +487,8 @@ const form = ref({
   email_host_user: '',
   email_host_password: '',
   default_from_email: '',
+  iiko_app_id: '',
+  iiko_client_secret: '',
 })
 
 const meta = ref({
@@ -413,6 +496,8 @@ const meta = ref({
   masked_waba_access_token: '',
   has_email_host_password: false,
   masked_email_host_password: '',
+  has_iiko_client_secret: false,
+  masked_iiko_client_secret: '',
   waba_last_synced_at: null,
   waba_last_error: '',
 })
@@ -452,12 +537,16 @@ const applyServerData = (data) => {
   form.value.email_host_user = data.email_host_user || ''
   form.value.email_host_password = ''
   form.value.default_from_email = data.default_from_email || ''
+  form.value.iiko_app_id = data.iiko_app_id || ''
+  form.value.iiko_client_secret = ''
 
   meta.value = {
     has_waba_access_token: Boolean(data.has_waba_access_token),
     masked_waba_access_token: data.masked_waba_access_token || '',
     has_email_host_password: Boolean(data.has_email_host_password),
     masked_email_host_password: data.masked_email_host_password || '',
+    has_iiko_client_secret: Boolean(data.has_iiko_client_secret),
+    masked_iiko_client_secret: data.masked_iiko_client_secret || '',
     waba_last_synced_at: data.waba_last_synced_at,
     waba_last_error: data.waba_last_error || '',
   }
@@ -484,14 +573,18 @@ const saveSettings = async () => {
   wabaError.value = ''
   emailMessage.value = ''
   emailError.value = ''
+  iikoMessage.value = ''
+  iikoError.value = ''
 
   try {
     const { data } = await axios.put('/api/settings/', form.value)
     applyServerData(data)
     if (activeTab.value === 'waba') {
       wabaMessage.value = 'Настройки WABA успешно сохранены (секрет зашифрован в БД).'
-    } else {
+    } else if (activeTab.value === 'email') {
       emailMessage.value = 'Настройки Email (SMTP) успешно сохранены (пароль зашифрован в БД).'
+    } else {
+      iikoMessage.value = 'Настройки iikoCloud API v2 успешно сохранены (Client Secret зашифрован в БД).'
     }
   } catch (err) {
     const errMsg =
@@ -499,7 +592,8 @@ const saveSettings = async () => {
       (Array.isArray(err.response?.data?.non_field_errors) ? err.response.data.non_field_errors.join(' ') : null) ||
       'Не удалось сохранить настройки'
     if (activeTab.value === 'waba') wabaError.value = errMsg
-    else emailError.value = errMsg
+    else if (activeTab.value === 'email') emailError.value = errMsg
+    else iikoError.value = errMsg
   } finally {
     saving.value = false
   }

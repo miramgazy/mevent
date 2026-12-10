@@ -143,10 +143,17 @@
                     </div>
                 </div>
                 <div class="cafe-actions">
-                    <button class="edit-button" @click="editCafe(cafe)">
+                    <router-link
+                        :to="`/cafes/${cafe.id}/settings`"
+                        class="settings-button"
+                        title="Настройки залов и iiko"
+                    >
+                        <i class="fas fa-cog"></i>
+                    </router-link>
+                    <button class="edit-button" @click="editCafe(cafe)" title="Редактировать">
                         <i class="fas fa-edit"></i>
                     </button>
-                    <button class="delete-button" @click="confirmDelete(cafe)">
+                    <button class="delete-button" @click="confirmDelete(cafe)" title="Удалить">
                         <i class="fas fa-trash"></i>
                     </button>
                 </div>
@@ -181,6 +188,8 @@ const defaultIikoForm = () => ({
     is_enabled: false,
     api_base_url: 'https://api-ru.iiko.services',
     api_login: '',
+    app_id: '',
+    client_secret: '',
     iiko_organization_id: '',
     iiko_organization_name: '',
     terminal_group_id: '',
@@ -559,6 +568,7 @@ export default {
     gap: 0.5rem;
 }
 
+.settings-button,
 .edit-button,
 .delete-button {
     background: none;
@@ -567,6 +577,18 @@ export default {
     cursor: pointer;
     border-radius: 4px;
     transition: background-color 0.2s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+}
+
+.settings-button {
+    color: var(--accent, #4f46e5);
+}
+
+.settings-button:hover {
+    background: var(--accent-soft, rgba(79, 70, 229, 0.12));
 }
 
 .edit-button {

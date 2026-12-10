@@ -16,23 +16,49 @@ class IikoApiError(Exception):
 class IikoCloudClient:
     """
     Клиент для работы с iikoCloud API (https://api-ru.iiko.services).
+    Поддерживает авторизацию v2 (/api/v2/access_token с apiKey + appId + clientSecret)
+    и обратную совместимость с v1 (/api/1/access_token с apiLogin), если appId/clientSecret не заданы.
     Кэширует bearer-токен в Redis на 50 минут (TTL токена iiko = 60 минут).
     """
 
     TOKEN_TTL_SECONDS = 50 * 60
 
-    def __init__(self, api_login: str, base_url: str = 'https://api-ru.iiko.services', timeout: int = 20):
+    def __init__(
+        self,
+        api_login: str,
+        base_url: str = 'https://api-ru.iiko.services',
+        timeout: int = 20,
+        app_id: str = '',
+        client_secret: str = '',
+    ):
         self.api_login = (api_login or '').strip()
         self.base_url = (base_url or 'https://api-ru.iiko.services').rstrip('/')
         self.timeout = timeout
+        self.app_id = (app_id or '').strip()
+        self.client_secret = (client_secret or '').strip()
+
+    @property
+    def use_v2_auth(self) -> bool:
+        return bool(self.app_id or self.client_secret)
 
     def _token_cache_key(self) -> str:
-        digest = hashlib.sha256(f"{self.base_url}:{self.api_login}".encode('utf-8')).hexdigest()[:24]
+        raw = (
+            f"{self.base_url}:v2:{self.api_login}:{self.app_id}:{self.client_secret}"
+            if self.use_v2_auth
+            else f"{self.base_url}:v1:{self.api_login}"
+        )
+        digest = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]
         return f"iiko:access_token:{digest}"
 
     def get_access_token(self, force_refresh: bool = False) -> str:
         if not self.api_login:
-            raise IikoApiError('Не указан API Login для iikoCloud.')
+            raise IikoApiError('Не указан API Key (apiLogin) для iikoCloud.')
+
+        if self.use_v2_auth:
+            if not self.app_id:
+                raise IikoApiError('Не указан iiko App ID (appId) для авторизации v2.')
+            if not self.client_secret:
+                raise IikoApiError('Не указан iiko Client Secret (clientSecret) для авторизации v2.')
 
         cache_key = self._token_cache_key()
         if not force_refresh:
@@ -40,22 +66,49 @@ class IikoCloudClient:
             if cached:
                 return cached
 
-        url = f"{self.base_url}/api/1/access_token"
+        if self.use_v2_auth:
+            url = f"{self.base_url}/api/v2/access_token"
+            payload = {
+                'apiKey': self.api_login,
+                'appId': self.app_id,
+                'clientSecret': self.client_secret,
+            }
+        else:
+            url = f"{self.base_url}/api/1/access_token"
+            payload = {'apiLogin': self.api_login}
+
         try:
             response = requests.post(
                 url,
-                json={'apiLogin': self.api_login},
+                json=payload,
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:
             raise IikoApiError(f"Ошибка подключения к iikoCloud: {exc}") from exc
 
-        data = self._parse_response(response)
-        token = data.get('token')
+        try:
+            data = self._parse_response(response)
+        except IikoApiError as exc:
+            if not self.use_v2_auth and '/api/v2/access_token' in str(exc):
+                raise IikoApiError(
+                    'Этот API-ключ требует авторизацию iikoCloud API v2 (/api/v2/access_token). '
+                    'Укажите поля iiko App ID (appId) и iiko Client Secret (clientSecret) в настройках заведения '
+                    'или в разделе «Системные настройки».',
+                    exc.status_code,
+                    exc.payload,
+                ) from exc
+            raise
+
+        token = data.get('token') or data.get('accessToken')
         if not token:
             raise IikoApiError('iikoCloud не вернул access token.', response.status_code, data)
 
-        cache.set(cache_key, token, self.TOKEN_TTL_SECONDS)
+        ttl = self.TOKEN_TTL_SECONDS
+        expires_in = data.get('expiresIn')
+        if isinstance(expires_in, (int, float)) and expires_in > 120:
+            ttl = max(60, min(int(expires_in) - 300, self.TOKEN_TTL_SECONDS))
+
+        cache.set(cache_key, token, ttl)
         return token
 
     def _parse_response(self, response: requests.Response) -> dict:

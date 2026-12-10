@@ -33,6 +33,19 @@ class SystemSettings(models.Model):
     email_host_password_encrypted = models.TextField(blank=True, default='', verbose_name='Зашифрованный SMTP пароль')
     default_from_email = models.CharField(max_length=255, blank=True, default='', verbose_name='Email отправителя (From)')
 
+    # --- iikoCloud API v2 (глобальные реквизиты приложения) ---
+    iiko_app_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default='',
+        verbose_name='iiko App ID (appId)',
+    )
+    iiko_client_secret_encrypted = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Зашифрованный iiko Client Secret (clientSecret)',
+    )
+
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -75,3 +88,17 @@ class SystemSettings(models.Model):
     def masked_email_host_password(self) -> str:
         plain = self.get_email_host_password()
         return mask_secret(plain) if plain else ('••••••••' if self.email_host_password_encrypted else '')
+
+    def set_iiko_client_secret(self, raw_secret: str):
+        self.iiko_client_secret_encrypted = encrypt_secret((raw_secret or '').strip())
+
+    def get_iiko_client_secret(self) -> str:
+        return decrypt_secret(self.iiko_client_secret_encrypted)
+
+    @property
+    def has_iiko_client_secret(self) -> bool:
+        return bool(self.iiko_client_secret_encrypted)
+
+    def masked_iiko_client_secret(self) -> str:
+        plain = self.get_iiko_client_secret()
+        return mask_secret(plain) if plain else ('••••••••' if self.iiko_client_secret_encrypted else '')

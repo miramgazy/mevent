@@ -5,9 +5,9 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.models import BanquetBooking, BookingItem, PrepaymentHistory
+from accounts.models import BanquetBooking, BookingItem, CafeHall, PrepaymentHistory
 from .client import IikoCloudClient
-from .models import IikoNomenclatureItem, IikoOrganizationConfig
+from .models import IikoNomenclatureItem, IikoOrganizationConfig, IikoSyncRun
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +71,34 @@ def _resolve_hall_and_section(config: IikoOrganizationConfig, table_ids: list[st
     return '; '.join(hall_parts)[:255], matched_sections
 
 
+def _resolve_mapped_hall(
+    config: IikoOrganizationConfig,
+    table_ids: list[str],
+    matched_sections: set[str],
+) -> CafeHall | None:
+    clean_table_ids = [str(t) for t in (table_ids or []) if t]
+    if clean_table_ids:
+        hall = CafeHall.objects.filter(
+            cafe=config.cafe,
+            is_active=True,
+            iiko_table_id__in=clean_table_ids,
+        ).first()
+        if hall:
+            return hall
+
+    if matched_sections:
+        hall = CafeHall.objects.filter(
+            cafe=config.cafe,
+            is_active=True,
+            iiko_section_id__in=list(matched_sections),
+            iiko_table_id='',
+        ).first()
+        if hall:
+            return hall
+
+    return None
+
+
 def _is_banquet_event(reserve_data: dict, order_data: dict | None) -> bool:
     order_data = order_data or {}
     items = order_data.get('items') or []
@@ -125,7 +153,7 @@ def sync_nomenclature_for_cafe(config: IikoOrganizationConfig) -> int:
     if not config.api_login or not config.iiko_organization_id:
         return 0
 
-    client = IikoCloudClient(api_login=config.api_login, base_url=config.api_base_url)
+    client = config.build_client()
     products = client.get_nomenclature(config.iiko_organization_id)
 
     count = 0
@@ -159,7 +187,7 @@ def sync_reserve_payload(
 ) -> tuple[str, str, BanquetBooking | None]:
     """
     Идемпотентно синхронизирует один объект eventInfo (из вебхука ReserveUpdate или status_by_id)
-    в BanquetBooking, BookingItem и PrepaymentHistory.
+    в BanquetBooking, BookingItem и PrepaymentHistory с учётом маппинга залов CafeHall.
     Возвращает кортеж (status, message, booking_or_none), где status ∈ {'processed', 'ignored'}.
     """
     if not config.is_enabled:
@@ -172,11 +200,22 @@ def sync_reserve_payload(
 
     existing = BanquetBooking.objects.filter(cafe=config.cafe, external_id=external_id).first()
 
-    # Проверка фильтра выбранных залов
+    # Определение зала: сначала по привязке CafeHall (1 стол iiko -> зал Mevent), затем fallback из кэша секций
     table_ids = reserve_data.get('tableIds') or []
-    hall_info, matched_sections = _resolve_hall_and_section(config, table_ids)
+    fallback_hall_info, matched_sections = _resolve_hall_and_section(config, table_ids)
+    mapped_hall = _resolve_mapped_hall(config, table_ids, matched_sections)
+
+    if config.sync_only_mapped_halls and mapped_hall is None and existing is None:
+        return 'ignored', 'Пропущено: стол iiko не привязан к залу в настройках организации.', None
+
     selected_sections = {str(s) for s in (config.restaurant_section_ids or []) if s}
-    if selected_sections and matched_sections and not (selected_sections & matched_sections) and existing is None:
+    if (
+        mapped_hall is None
+        and selected_sections
+        and matched_sections
+        and not (selected_sections & matched_sections)
+        and existing is None
+    ):
         return 'ignored', 'Резерв относится к залу, не выбранному в настройках импорта.', None
 
     # Проверка режима импорта (банкеты / резервы / все)
@@ -307,10 +346,16 @@ def sync_reserve_payload(
                 total_price = order_sum
                 total_price_with_discount = order_sum
 
+    resolved_hall = mapped_hall or (existing.hall if existing else None)
+    resolved_hall_info = (
+        resolved_hall.name if resolved_hall else (fallback_hall_info or (existing.hall_info if existing else ''))
+    )
+
     with transaction.atomic():
         defaults = {
             'source': 'iiko',
-            'hall_info': hall_info or (existing.hall_info if existing else ''),
+            'hall': resolved_hall,
+            'hall_info': resolved_hall_info,
             'client_name': client_name,
             'client_phone': client_phone,
             'client_email': client_email,
@@ -351,7 +396,6 @@ def sync_reserve_payload(
                 pay_sum = _to_decimal(payment.get('sum'), Decimal('0'))
                 if pay_sum <= 0:
                     continue
-                # Импортируем предоплаты (isPrepay=True) либо все зафиксированные оплаты заказа, если isPrepay не передан
                 if payment.get('isPrepay') is False:
                     continue
 
@@ -375,7 +419,6 @@ def sync_reserve_payload(
                     },
                 )
 
-            # Удаляем отменённые в iiko предоплаты, не трогая ручные записи Mevent
             booking.prepayment_history.filter(
                 external_payment_id__isnull=False
             ).exclude(external_payment_id='').exclude(
@@ -395,63 +438,145 @@ def sync_upcoming_reserves_for_cafe(
     config: IikoOrganizationConfig,
     date_from: str,
     date_to: str,
+    trigger: str = 'manual',
 ) -> dict:
     """
-    Запрашивает текущие/будущие резервы по выбранным залам (или всем доступным залам)
-    через /api/1/reserve/restaurant_sections_workload и дотягивает детали через /api/1/reserve/status_by_id.
+    Выгружает предстоящие банкеты/резервы по расписанию или вручную:
+    1) Обновляет номенклатуру блюд
+    2) Запрашивает загрузку секций (/api/1/reserve/restaurant_sections_workload)
+    3) Дотягивает детали через /api/1/reserve/status_by_id
+    4) Перепроверяет через status_by_id ранее импортированные активные iiko-брони
+       в этом периоде, чтобы автоматически перевести удалённые/отменённые в cancelled.
     """
-    client = IikoCloudClient(api_login=config.api_login, base_url=config.api_base_url)
+    sync_run = IikoSyncRun.objects.create(
+        cafe=config.cafe,
+        trigger=trigger,
+        status='running',
+        date_from=date_from,
+        date_to=date_to,
+    )
 
-    section_ids = list(config.restaurant_section_ids or [])
-    if not section_ids:
-        section_ids = [s.get('id') for s in (config.restaurant_sections_cache or []) if s.get('id')]
+    try:
+        client = config.build_client()
 
-    if not section_ids and config.terminal_group_id:
-        sections = client.get_available_restaurant_sections([config.terminal_group_id])
-        config.restaurant_sections_cache = sections
-        config.save(update_fields=['restaurant_sections_cache'])
-        section_ids = [s.get('id') for s in sections if s.get('id')]
+        section_ids = list(config.restaurant_section_ids or [])
+        # Добавляем секции, привязанные в CafeHall
+        mapped_section_ids = list(
+            CafeHall.objects.filter(cafe=config.cafe, is_active=True)
+            .exclude(iiko_section_id='')
+            .values_list('iiko_section_id', flat=True)
+            .distinct()
+        )
+        for sid in mapped_section_ids:
+            if sid not in section_ids:
+                section_ids.append(sid)
 
-    if not section_ids:
-        return {'found': 0, 'processed': 0, 'ignored': 0, 'nomenclature_count': 0}
+        if not section_ids:
+            section_ids = [s.get('id') for s in (config.restaurant_sections_cache or []) if s.get('id')]
 
-    nomenclature_count = sync_nomenclature_for_cafe(config)
+        if not section_ids and config.terminal_group_id:
+            sections = client.get_available_restaurant_sections([config.terminal_group_id])
+            config.restaurant_sections_cache = sections
+            config.save(update_fields=['restaurant_sections_cache'])
+            section_ids = [s.get('id') for s in sections if s.get('id')]
 
-    workload = client.get_sections_workload(section_ids, date_from, date_to)
-    reserve_ids: list[str] = []
-    for item in workload.get('reserves', []) or []:
-        rid = item.get('id')
-        if rid and rid not in reserve_ids:
-            reserve_ids.append(str(rid))
+        nomenclature_count = sync_nomenclature_for_cafe(config) if section_ids else 0
 
-    # Поддержка альтернативной вложенной структуры workload
-    for sec_wl in workload.get('restaurantSectionsWorkloads', []) or []:
-        for res in sec_wl.get('reserves', []) or []:
-            rid = res.get('id')
-            if rid and rid not in reserve_ids:
-                reserve_ids.append(str(rid))
+        reserve_ids: list[str] = []
+        if section_ids:
+            workload = client.get_sections_workload(section_ids, date_from, date_to)
+            for item in workload.get('reserves', []) or []:
+                rid = item.get('id')
+                if rid and str(rid) not in reserve_ids:
+                    reserve_ids.append(str(rid))
 
-    processed = 0
-    ignored = 0
-    if reserve_ids and config.iiko_organization_id:
-        # iikoCloud принимает батчи до 100 ID за раз
-        for i in range(0, len(reserve_ids), 100):
-            chunk = reserve_ids[i:i + 100]
-            detailed = client.get_reserves_by_ids(config.iiko_organization_id, chunk)
-            for reserve_info in detailed:
-                status_str, _msg, _booking = sync_reserve_payload(config, reserve_info)
-                if status_str == 'processed':
-                    processed += 1
-                else:
-                    ignored += 1
+            for sec_wl in workload.get('restaurantSectionsWorkloads', []) or []:
+                for res in sec_wl.get('reserves', []) or []:
+                    rid = res.get('id')
+                    if rid and str(rid) not in reserve_ids:
+                        reserve_ids.append(str(rid))
 
-    config.last_sync_at = timezone.now()
-    config.last_error = ''
-    config.save(update_fields=['last_sync_at', 'last_error'])
+        # Собираем существующие активные iiko-заявки в этом диапазоне для сверки отмен
+        start_dt = _parse_iiko_datetime(date_from)
+        end_dt = _parse_iiko_datetime(date_to)
+        active_existing_qs = BanquetBooking.objects.filter(
+            cafe=config.cafe,
+            source='iiko',
+            external_id__isnull=False,
+        ).exclude(external_id='').exclude(event_status='cancelled')
+        if start_dt and end_dt:
+            active_existing_qs = active_existing_qs.filter(date__range=[start_dt.date(), end_dt.date()])
 
-    return {
-        'found': len(reserve_ids),
-        'processed': processed,
-        'ignored': ignored,
-        'nomenclature_count': nomenclature_count,
-    }
+        existing_ids_map = dict(active_existing_qs.values_list('external_id', 'id'))
+        missing_existing_ids = [ext_id for ext_id in existing_ids_map if ext_id not in reserve_ids]
+
+        all_ids_to_query = list(reserve_ids) + missing_existing_ids
+
+        created_count = 0
+        updated_count = 0
+        cancelled_count = 0
+        ignored_count = 0
+        returned_ids: set[str] = set()
+
+        if all_ids_to_query and config.iiko_organization_id:
+            for i in range(0, len(all_ids_to_query), 100):
+                chunk = all_ids_to_query[i:i + 100]
+                detailed = client.get_reserves_by_ids(config.iiko_organization_id, chunk)
+                for reserve_info in detailed:
+                    res_obj = reserve_info.get('reserve') or reserve_info
+                    ext_id = str(reserve_info.get('id') or res_obj.get('id') or '').strip()
+                    if ext_id:
+                        returned_ids.add(ext_id)
+                    existed_before = BanquetBooking.objects.filter(cafe=config.cafe, external_id=ext_id).exists()
+                    status_str, _msg, booking = sync_reserve_payload(config, reserve_info)
+                    if status_str == 'processed' and booking is not None:
+                        if booking.event_status == 'cancelled' and existed_before:
+                            cancelled_count += 1
+                        elif existed_before:
+                            updated_count += 1
+                        else:
+                            created_count += 1
+                    else:
+                        ignored_count += 1
+
+        # Если ранее импортированной брони вообще нет в ответе status_by_id — переводим в cancelled
+        completely_gone_ids = [ext_id for ext_id in missing_existing_ids if ext_id not in returned_ids]
+        if completely_gone_ids:
+            updated_rows = BanquetBooking.objects.filter(
+                cafe=config.cafe,
+                source='iiko',
+                external_id__in=completely_gone_ids,
+            ).exclude(event_status='cancelled').update(event_status='cancelled')
+            cancelled_count += updated_rows
+
+        now = timezone.now()
+        config.last_sync_at = now
+        config.next_sync_at = config.compute_next_sync_at(reference=now)
+        config.last_error = ''
+        config.save(update_fields=['last_sync_at', 'next_sync_at', 'last_error'])
+
+        sync_run.status = 'success'
+        sync_run.found_count = len(reserve_ids)
+        sync_run.created_count = created_count
+        sync_run.updated_count = updated_count
+        sync_run.cancelled_count = cancelled_count
+        sync_run.ignored_count = ignored_count
+        sync_run.finished_at = timezone.now()
+        sync_run.save()
+
+        return {
+            'found': len(reserve_ids),
+            'created': created_count,
+            'updated': updated_count,
+            'cancelled': cancelled_count,
+            'ignored': ignored_count,
+            'nomenclature_count': nomenclature_count,
+        }
+    except Exception as exc:
+        sync_run.status = 'failed'
+        sync_run.error_message = str(exc)
+        sync_run.finished_at = timezone.now()
+        sync_run.save()
+        config.last_error = str(exc)
+        config.save(update_fields=['last_error'])
+        raise

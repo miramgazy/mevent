@@ -1,11 +1,15 @@
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from accounts.models import BanquetBooking, BookingItem, Cafe, PrepaymentHistory, User
-from iiko_integration.models import IikoNomenclatureItem, IikoOrganizationConfig, IikoWebhookEvent
+from accounts.models import BanquetBooking, BookingItem, Cafe, CafeHall, PrepaymentHistory, User
+from iiko_integration.models import IikoNomenclatureItem, IikoOrganizationConfig, IikoSyncRun, IikoWebhookEvent
+from iiko_integration.services import sync_upcoming_reserves_for_cafe
+from iiko_integration.tasks import dispatch_scheduled_iiko_syncs
 
 
 def _sample_banquet_webhook(reserve_id='res-banquet-1', is_deleted=False, prepay_sum=8750.0, status_name='Confirmed'):
@@ -324,3 +328,377 @@ class IikoIntegrationModuleTests(APITestCase):
         res_reg = self.client.post(f'/api/iiko/cafes/{self.cafe.id}/register-webhook/', {}, format='json')
         self.assertEqual(res_reg.status_code, status.HTTP_200_OK)
         mock_register.assert_called_once()
+
+    def test_cafe_halls_crud_permissions_and_rename_sync(self):
+        halls_url = f'/api/cafes/{self.cafe.id}/halls/'
+
+        # Ассистент не может создавать зал, но может читать
+        self.client.force_authenticate(user=self.assistant)
+        self.assertEqual(self.client.get(halls_url).status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.post(halls_url, {'name': 'Зал А'}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Менеджер другого кафе не имеет доступа вообще
+        self.client.force_authenticate(user=self.other_manager)
+        self.assertEqual(self.client.get(halls_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client.post(halls_url, {'name': 'Чужой зал'}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Менеджер своего кафе создаёт зал с цветом и привязкой к столу iiko
+        self.client.force_authenticate(user=self.manager)
+        res_create = self.client.post(
+            halls_url,
+            {
+                'name': 'Большой зал',
+                'capacity': 150,
+                'color': '#10b981',
+                'iiko_section_id': 'sec-banquet',
+                'iiko_table_id': 'table-1',
+                'iiko_table_label': 'Банкетный зал — Стол 1',
+            },
+            format='json',
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        hall_id = res_create.data['id']
+
+        # Создаём заявку с этим залом и проверяем переименование зала
+        booking = BanquetBooking.objects.create(
+            cafe=self.cafe,
+            hall_id=hall_id,
+            client_name='Тест',
+            client_phone='+77001112233',
+            date='2026-07-01',
+            time='18:00:00',
+            duration_hours=4,
+            number_of_people=50,
+            price_per_visitor=10000,
+        )
+        self.assertEqual(booking.hall_info, 'Большой зал')
+
+        res_rename = self.client.patch(
+            f'{halls_url}{hall_id}/',
+            {'name': 'Золотой Зал'},
+            format='json',
+        )
+        self.assertEqual(res_rename.status_code, status.HTTP_200_OK)
+        booking.refresh_from_db()
+        self.assertEqual(booking.hall_info, 'Золотой Зал')
+
+    def test_manager_schedule_access_without_secrets_leak(self):
+        schedule_url = f'/api/iiko/cafes/{self.cafe.id}/schedule/'
+        runs_url = f'/api/iiko/cafes/{self.cafe.id}/sync-runs/'
+
+        # Ассистент и менеджер другого кафе не имеют доступа к расписанию
+        self.client.force_authenticate(user=self.assistant)
+        self.assertEqual(self.client.get(schedule_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(user=self.other_manager)
+        self.assertEqual(self.client.get(schedule_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Менеджер своего кафе читает и меняет расписание, но не видит секретов
+        self.client.force_authenticate(user=self.manager)
+        res_get = self.client.get(schedule_url)
+        self.assertEqual(res_get.status_code, status.HTTP_200_OK)
+        self.assertNotIn('api_login', res_get.data)
+        self.assertNotIn('webhook_secret', res_get.data)
+        self.assertNotIn('test-api-login-secret-1234', str(res_get.data))
+
+        res_put = self.client.put(
+            schedule_url,
+            {
+                'auto_sync_enabled': True,
+                'sync_interval_hours': 4,
+                'sync_window_start': '09:00',
+                'sync_window_end': '21:00',
+                'sync_days_ahead': 60,
+                'sync_days_back': 2,
+                'sync_only_mapped_halls': True,
+                'import_mode': 'all',
+            },
+            format='json',
+        )
+        self.assertEqual(res_put.status_code, status.HTTP_200_OK)
+        self.config.refresh_from_db()
+        self.assertTrue(self.config.auto_sync_enabled)
+        self.assertEqual(self.config.sync_interval_hours, 4)
+        self.assertEqual(self.config.sync_days_ahead, 60)
+        self.assertTrue(self.config.sync_only_mapped_halls)
+        self.assertIsNotNone(self.config.next_sync_at)
+
+        # История запусков также доступна менеджеру
+        res_runs = self.client.get(runs_url)
+        self.assertEqual(res_runs.status_code, status.HTTP_200_OK)
+
+    def test_iiko_table_mapping_to_cafe_hall_and_only_mapped_filter(self):
+        hall = CafeHall.objects.create(
+            cafe=self.cafe,
+            name='Изумрудный Банкетный Зал',
+            capacity=180,
+            color='#0ea5e9',
+            iiko_section_id='sec-banquet',
+            iiko_table_id='table-1',
+            iiko_table_label='Банкетный зал — Стол 1',
+        )
+
+        webhook_url = f'/api/iiko/webhook/{self.config.webhook_token}/'
+        res = self.client.post(
+            webhook_url,
+            _sample_banquet_webhook(reserve_id='res-mapped-1'),
+            format='json',
+            HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        booking = BanquetBooking.objects.get(external_id='res-mapped-1')
+        self.assertEqual(booking.hall_id, hall.id)
+        self.assertEqual(booking.hall_info, 'Изумрудный Банкетный Зал')
+
+        # При sync_only_mapped_halls=True бронь на непривязанный стол игнорируется
+        self.config.sync_only_mapped_halls = True
+        self.config.save()
+
+        unmapped_payload = _sample_banquet_webhook(reserve_id='res-unmapped-1')
+        unmapped_payload[0]['eventInfo']['reserve']['tableIds'] = ['table-unknown-99']
+        self.client.post(
+            webhook_url,
+            unmapped_payload,
+            format='json',
+            HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
+        )
+        self.assertFalse(BanquetBooking.objects.filter(external_id='res-unmapped-1').exists())
+
+    def test_schedule_window_and_dispatch_task(self):
+        self.config.auto_sync_enabled = True
+        self.config.sync_interval_hours = 4
+        self.config.sync_window_start = time(8, 0)
+        self.config.sync_window_end = time(22, 0)
+        self.config.last_sync_at = None
+        self.config.save()
+
+        local_tz = timezone.get_current_timezone()
+        daytime = timezone.make_aware(datetime(2026, 6, 15, 12, 0), local_tz)
+        nighttime = timezone.make_aware(datetime(2026, 6, 15, 2, 30), local_tz)
+
+        self.assertTrue(self.config.is_within_sync_window(daytime))
+        self.assertFalse(self.config.is_within_sync_window(nighttime))
+        self.assertTrue(self.config.is_due_for_scheduled_sync(daytime))
+        self.assertFalse(self.config.is_due_for_scheduled_sync(nighttime))
+
+        # Если синхронизация была 2 часа назад при интервале 4ч — ещё рано
+        self.config.last_sync_at = daytime - timedelta(hours=2)
+        self.config.save()
+        self.assertFalse(self.config.is_due_for_scheduled_sync(daytime))
+
+        # Если была 5 часов назад — пора
+        self.config.last_sync_at = daytime - timedelta(hours=5)
+        self.config.save()
+        self.assertTrue(self.config.is_due_for_scheduled_sync(daytime))
+
+        with patch('iiko_integration.tasks.timezone.now', return_value=daytime), \
+             patch('iiko_integration.tasks.sync_iiko_reserves_task.delay') as mock_delay:
+            result = dispatch_scheduled_iiko_syncs()
+            self.assertEqual(result['dispatched_cafe_ids'], [self.cafe.id])
+            mock_delay.assert_called_once_with(self.cafe.id, trigger='scheduled')
+
+    @patch('iiko_integration.services.IikoCloudClient.get_reserves_by_ids')
+    @patch('iiko_integration.services.IikoCloudClient.get_sections_workload')
+    @patch('iiko_integration.services.sync_nomenclature_for_cafe')
+    def test_scheduled_sync_reconciles_cancellations_and_logs_run(
+        self, mock_nom, mock_workload, mock_by_ids
+    ):
+        future_date = timezone.localdate() + timedelta(days=5)
+
+        # Существующая ранее импортированная бронь, которая исчезнет из активных
+        existing = BanquetBooking.objects.create(
+            cafe=self.cafe,
+            source='iiko',
+            external_id='res-to-cancel',
+            client_name='Иван',
+            client_phone='+77001234567',
+            date=future_date,
+            time='19:00:00',
+            duration_hours=3,
+            number_of_people=20,
+            price_per_visitor=10000,
+            event_status='confirmed',
+        )
+
+        mock_nom.return_value = 0
+        mock_workload.return_value = {
+            'reserves': [{'id': 'res-new-sync'}],
+        }
+        mock_by_ids.return_value = [
+            {
+                'id': 'res-new-sync',
+                'isDeleted': False,
+                'reserve': {
+                    'id': 'res-new-sync',
+                    'estimatedStartTime': f'{future_date.isoformat()} 18:00:00.000',
+                    'durationInMinutes': 180,
+                    'guestsCount': 30,
+                    'status': 'Confirmed',
+                    'tableIds': ['table-1'],
+                    'phone': '+77005554433',
+                    'customer': {'name': 'Серик'},
+                    'order': {'sum': 300000.0, 'items': [], 'payments': []},
+                },
+            },
+            {
+                'id': 'res-to-cancel',
+                'isDeleted': True,
+                'reserve': {'id': 'res-to-cancel', 'status': 'Cancelled'},
+            },
+        ]
+
+        self.config.auto_sync_enabled = True
+        self.config.save()
+
+        date_from = f'{(timezone.localdate() - timedelta(days=1)).isoformat()} 00:00:00.000'
+        date_to = f'{(timezone.localdate() + timedelta(days=30)).isoformat()} 23:59:59.000'
+        stats = sync_upcoming_reserves_for_cafe(self.config, date_from, date_to, trigger='scheduled')
+        self.assertEqual(stats['created'], 1)
+        self.assertEqual(stats['cancelled'], 1)
+
+        existing.refresh_from_db()
+        self.assertEqual(existing.event_status, 'cancelled')
+        self.assertTrue(BanquetBooking.objects.filter(external_id='res-new-sync').exists())
+
+        run = IikoSyncRun.objects.filter(cafe=self.cafe).first()
+        self.assertIsNotNone(run)
+        self.assertEqual(run.status, 'success')
+        self.assertEqual(run.trigger, 'scheduled')
+        self.assertEqual(run.created_count, 1)
+        self.assertEqual(run.cancelled_count, 1)
+
+    def test_public_calendar_returns_halls_and_booking_hall_colors(self):
+        from django.utils.text import slugify
+        from transliterate import translit
+
+        self.cafe.public_calendar = True
+        self.cafe.save()
+        cafe_slug = slugify(translit(self.cafe.name, 'ru', reversed=True))
+
+        hall = CafeHall.objects.create(
+            cafe=self.cafe,
+            name='VIP-зал',
+            capacity=40,
+            color='#f59e0b',
+            is_active=True,
+        )
+        CafeHall.objects.create(
+            cafe=self.cafe,
+            name='Скрытый зал',
+            capacity=20,
+            color='#ef4444',
+            is_active=False,
+        )
+
+        target_date = timezone.localdate() + timedelta(days=3)
+        BanquetBooking.objects.create(
+            cafe=self.cafe,
+            hall=hall,
+            client_name='Гость',
+            client_phone='+77001112233',
+            date=target_date,
+            time='17:00:00',
+            duration_hours=3,
+            number_of_people=25,
+            price_per_visitor=12000,
+            event_status='confirmed',
+        )
+
+        res = self.client.get(
+            f'/api/cafes/public/{cafe_slug}/',
+            {
+                'start_date': target_date.isoformat(),
+                'end_date': target_date.isoformat(),
+            },
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data['halls']), 1)
+        self.assertEqual(res.data['halls'][0]['name'], 'VIP-зал')
+        self.assertEqual(res.data['halls'][0]['color'], '#f59e0b')
+
+        day_bookings = res.data['bookings'][target_date.isoformat()]
+        self.assertEqual(len(day_bookings), 1)
+        self.assertEqual(day_bookings[0]['hall_id'], hall.id)
+        self.assertEqual(day_bookings[0]['hall_name'], 'VIP-зал')
+        self.assertEqual(day_bookings[0]['hall_color'], '#f59e0b')
+
+    @patch('iiko_integration.client.requests.post')
+    def test_v2_access_token_uses_app_id_and_encrypted_client_secret(self, mock_post):
+        from system_settings.models import SystemSettings
+
+        class _FakeResp:
+            status_code = 200
+            content = b'{"token":"v2-jwt-token-123","correlationId":"corr-v2"}'
+
+            def json(self):
+                return {'token': 'v2-jwt-token-123', 'correlationId': 'corr-v2'}
+
+        mock_post.return_value = _FakeResp()
+
+        # 1) Сохраняем глобальные appId и clientSecret через /api/settings/
+        self.client.force_authenticate(user=self.superadmin)
+        res_sys = self.client.put(
+            '/api/settings/',
+            {
+                'iiko_app_id': '11111111-2222-3333-4444-555555555555',
+                'iiko_client_secret': 'super-global-client-secret-999',
+            },
+            format='json',
+        )
+        self.assertEqual(res_sys.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_sys.data['has_iiko_client_secret'])
+        self.assertNotIn('super-global-client-secret-999', str(res_sys.data))
+
+        sys_obj = SystemSettings.get_solo()
+        self.assertNotIn('super-global-client-secret-999', sys_obj.iiko_client_secret_encrypted)
+        self.assertEqual(sys_obj.get_iiko_client_secret(), 'super-global-client-secret-999')
+
+        # 2) Клиент организации автоматически подхватывает глобальные appId/clientSecret и бьёт в /api/v2/access_token
+        client = self.config.build_client()
+        token = client.get_access_token(force_refresh=True)
+        self.assertEqual(token, 'v2-jwt-token-123')
+        called_url = mock_post.call_args.args[0]
+        called_json = mock_post.call_args.kwargs['json']
+        self.assertTrue(called_url.endswith('/api/v2/access_token'))
+        self.assertEqual(called_json, {
+            'apiKey': 'test-api-login-secret-1234',
+            'appId': '11111111-2222-3333-4444-555555555555',
+            'clientSecret': 'super-global-client-secret-999',
+        })
+
+        # 3) Переопределение на уровне конкретного кафе через /api/iiko/cafes/<id>/config/
+        res_cfg = self.client.put(
+            f'/api/iiko/cafes/{self.cafe.id}/config/',
+            {
+                'app_id': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+                'client_secret': 'cafe-specific-secret-777',
+            },
+            format='json',
+        )
+        self.assertEqual(res_cfg.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_cfg.data['has_client_secret'])
+        self.assertTrue(res_cfg.data['uses_v2_auth'])
+        self.assertNotIn('cafe-specific-secret-777', str(res_cfg.data))
+
+        self.config.refresh_from_db()
+        self.assertNotIn('cafe-specific-secret-777', self.config.client_secret_encrypted)
+        client2 = self.config.build_client()
+        client2.get_access_token(force_refresh=True)
+        self.assertEqual(mock_post.call_args.kwargs['json'], {
+            'apiKey': 'test-api-login-secret-1234',
+            'appId': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            'clientSecret': 'cafe-specific-secret-777',
+        })
+
+        # 4) Менеджер кафе по-прежнему НЕ получает секреты через /schedule/
+        self.client.force_authenticate(user=self.manager)
+        res_sched = self.client.get(f'/api/iiko/cafes/{self.cafe.id}/schedule/')
+        self.assertEqual(res_sched.status_code, status.HTTP_200_OK)
+        self.assertNotIn('app_id', res_sched.data)
+        self.assertNotIn('client_secret', res_sched.data)
+        self.assertNotIn('cafe-specific-secret-777', str(res_sched.data))

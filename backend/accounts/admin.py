@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import User, Cafe, BanquetBooking, BookingItem, PrepaymentHistory
+from .models import User, Cafe, CafeHall, BanquetBooking, BookingItem, PrepaymentHistory
 
 
 @admin.register(User)
@@ -13,6 +13,13 @@ class CafeAdmin(admin.ModelAdmin):
     list_display = ('name', 'address', 'status', 'public_calendar')
     list_filter = ('status', 'public_calendar')
     search_fields = ('name', 'address')
+
+
+@admin.register(CafeHall)
+class CafeHallAdmin(admin.ModelAdmin):
+    list_display = ('name', 'cafe', 'capacity', 'color', 'is_active', 'iiko_table_label')
+    list_filter = ('cafe', 'is_active')
+    search_fields = ('name', 'iiko_table_id', 'iiko_table_label')
 
 
 class BookingItemInline(admin.TabularInline):

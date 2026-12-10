@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import User, BanquetBooking, BookingItem, Cafe, PrepaymentHistory
+from .models import User, BanquetBooking, BookingItem, Cafe, CafeHall, PrepaymentHistory
 from django.contrib.auth.password_validation import validate_password
 import re
 from decimal import Decimal, ROUND_HALF_UP
@@ -155,6 +155,16 @@ class RegisterUserSerializer(serializers.ModelSerializer):
         )
         return user
 
+class CafeHallSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CafeHall
+        fields = [
+            'id', 'cafe', 'name', 'capacity', 'color', 'is_active',
+            'iiko_section_id', 'iiko_table_id', 'iiko_table_label',
+        ]
+        read_only_fields = ['id', 'cafe']
+
+
 class BookingItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = BookingItem
@@ -185,6 +195,8 @@ class PrepaymentHistorySerializer(serializers.ModelSerializer):
 class BanquetBookingSerializer(serializers.ModelSerializer):
     cafe_data = serializers.SerializerMethodField(read_only=True)
     cafe = serializers.PrimaryKeyRelatedField(queryset=Cafe.objects.all(), write_only=True)
+    hall = serializers.PrimaryKeyRelatedField(queryset=CafeHall.objects.all(), required=False, allow_null=True)
+    hall_data = serializers.SerializerMethodField(read_only=True)
     assistant_name = serializers.SerializerMethodField()
     discount_type = serializers.CharField(required=False, default='percent')
     discount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=Decimal('0'))
@@ -197,7 +209,7 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
     class Meta:
         model = BanquetBooking
         fields = [
-            'id', 'cafe', 'cafe_data', 'assistant', 'assistant_name',
+            'id', 'cafe', 'cafe_data', 'hall', 'hall_data', 'assistant', 'assistant_name',
             'source', 'external_id', 'hall_info', 'can_edit',
             'client_name', 'client_phone', 'client_email',
             'date', 'time', 'duration_hours', 'number_of_people',
@@ -207,10 +219,19 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
             'prepayment_history', 'items',
         ]
         read_only_fields = [
-            'id', 'source', 'external_id', 'can_edit', 'created_at', 'modified_at',
+            'id', 'source', 'external_id', 'can_edit', 'hall_data', 'created_at', 'modified_at',
             'total_price', 'total_price_with_discount', 'final_price', 'remaining_payment',
             'assistant_name', 'prepayment_history', 'items',
         ]
+
+    def get_hall_data(self, obj):
+        if obj.hall:
+            return {
+                'id': obj.hall.id,
+                'name': obj.hall.name,
+                'color': obj.hall.color,
+            }
+        return None
 
     def get_assistant_name(self, obj):
         if obj.assistant:
@@ -239,6 +260,11 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
 
     def validate(self, data):
         instance = getattr(self, 'instance', None)
+        cafe = data.get('cafe', getattr(instance, 'cafe', None))
+        hall = data.get('hall', getattr(instance, 'hall', None))
+        if hall is not None and cafe is not None and hall.cafe_id != cafe.id:
+            raise serializers.ValidationError({"hall": "Выбранный зал не принадлежит этому заведению"})
+
         number_of_people = data.get('number_of_people', getattr(instance, 'number_of_people', None))
         price_per_visitor = data.get('price_per_visitor', getattr(instance, 'price_per_visitor', None))
         prepayment = data.get('prepayment', getattr(instance, 'prepayment', None))
@@ -278,13 +304,14 @@ class CafeSerializer(serializers.ModelSerializer):
     public_url = serializers.SerializerMethodField()
     iiko_enabled = serializers.SerializerMethodField()
     iiko_allow_edit_imported = serializers.SerializerMethodField()
+    halls = CafeHallSerializer(many=True, read_only=True)
 
     class Meta:
         model = Cafe
         fields = [
             'id', 'name', 'address', 'organization_id', 'status',
             'public_calendar', 'instagram_account', 'logo_link', 'public_url',
-            'phone_number', 'iiko_enabled', 'iiko_allow_edit_imported',
+            'phone_number', 'iiko_enabled', 'iiko_allow_edit_imported', 'halls',
         ]
 
     def get_public_url(self, obj):

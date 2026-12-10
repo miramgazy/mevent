@@ -11,7 +11,9 @@
           <strong>Интеграция с iikoCloud (iikoWeb)</strong>
         </span>
       </label>
-      <span v-if="modelValue.is_enabled" class="iiko-pill active">Включён</span>
+      <span v-if="modelValue.is_enabled" class="iiko-pill active">
+        Включён{{ usesV2Display ? ' · API v2' : '' }}
+      </span>
       <span v-else class="iiko-pill">Выключен</span>
     </div>
 
@@ -28,7 +30,7 @@
 
       <div class="iiko-field">
         <label>
-          API Login (ключ iikoCloud)
+          <span>API Key / apiLogin (ключ заведения из iikoWeb)</span>
           <span v-if="meta.has_api_login" class="key-saved-badge">
             <i class="fas fa-check-circle"></i> сохранён ({{ meta.masked_api_login }})
           </span>
@@ -37,9 +39,61 @@
           type="password"
           :value="modelValue.api_login"
           @input="updateField('api_login', $event.target.value)"
-          :placeholder="meta.has_api_login ? 'Оставьте пустым, чтобы не менять ключ' : 'Вставьте apiLogin из iikoWeb'"
+          :placeholder="meta.has_api_login ? 'Оставьте пустым, чтобы не менять ключ' : 'Вставьте apiKey / apiLogin из iikoWeb'"
           autocomplete="new-password"
         />
+      </div>
+
+      <div class="iiko-v2-box">
+        <div class="iiko-v2-head">
+          <strong>Авторизация iikoCloud API v2 (<code>/api/v2/access_token</code>)</strong>
+          <span v-if="meta.has_global_app_credentials && !modelValue.app_id && !meta.has_client_secret" class="global-badge">
+            <i class="fas fa-globe"></i> используются глобальные настройки
+          </span>
+        </div>
+        <p class="iiko-hint">
+          Обязательно для новых API-ключей iikoCloud. Можно задать один раз глобально в «Системных настройках» или переопределить для этого заведения ниже.
+        </p>
+
+        <div class="iiko-field">
+          <label>
+            <span>iiko App ID (<code>appId</code>)</span>
+            <span v-if="!modelValue.app_id && meta.global_app_id" class="global-hint-inline">
+              глобальный: {{ meta.global_app_id }}
+            </span>
+          </label>
+          <input
+            type="text"
+            :value="modelValue.app_id"
+            @input="updateField('app_id', $event.target.value)"
+            :placeholder="meta.global_app_id ? 'Оставьте пустым для глобального appId' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'"
+          />
+        </div>
+
+        <div class="iiko-field">
+          <label>
+            <span>iiko Client Secret (<code>clientSecret</code>)</span>
+            <span v-if="meta.has_client_secret" class="key-saved-badge">
+              <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_client_secret }})
+            </span>
+            <span v-else-if="meta.has_global_app_credentials" class="global-hint-inline">
+              используется глобальный секрет
+            </span>
+          </label>
+          <input
+            type="password"
+            :value="modelValue.client_secret"
+            @input="updateField('client_secret', $event.target.value)"
+            :placeholder="
+              meta.has_client_secret
+                ? 'Оставьте пустым, чтобы не менять секрет'
+                : meta.has_global_app_credentials
+                ? 'Оставьте пустым для глобального clientSecret'
+                : 'Вставьте clientSecret из портала разработчика iiko'
+            "
+            autocomplete="new-password"
+          />
+        </div>
       </div>
 
       <div v-if="cafeId" class="iiko-action-row">
@@ -253,6 +307,11 @@ export default {
     const meta = ref({
       has_api_login: false,
       masked_api_login: '',
+      has_client_secret: false,
+      masked_client_secret: '',
+      has_global_app_credentials: false,
+      global_app_id: '',
+      uses_v2_auth: false,
       webhook_url: '',
       webhook_registered_at: null,
       last_sync_at: null,
@@ -275,6 +334,14 @@ export default {
     const availableSections = computed(() => {
       if (discoveredSections.value.length) return discoveredSections.value
       return meta.value.restaurant_sections_cache || []
+    })
+
+    const usesV2Display = computed(() => {
+      return Boolean(
+        meta.value.uses_v2_auth ||
+        meta.value.has_global_app_credentials ||
+        (props.modelValue.app_id && (props.modelValue.client_secret || meta.value.has_client_secret))
+      )
     })
 
     const updateField = (key, value) => {
@@ -316,6 +383,11 @@ export default {
         meta.value = {
           has_api_login: false,
           masked_api_login: '',
+          has_client_secret: false,
+          masked_client_secret: '',
+          has_global_app_credentials: false,
+          global_app_id: '',
+          uses_v2_auth: false,
           webhook_url: '',
           webhook_registered_at: null,
           last_sync_at: null,
@@ -331,6 +403,11 @@ export default {
         meta.value = {
           has_api_login: data.has_api_login,
           masked_api_login: data.masked_api_login,
+          has_client_secret: Boolean(data.has_client_secret),
+          masked_client_secret: data.masked_client_secret || '',
+          has_global_app_credentials: Boolean(data.has_global_app_credentials),
+          global_app_id: data.global_app_id || '',
+          uses_v2_auth: Boolean(data.uses_v2_auth),
           webhook_url: data.webhook_url,
           webhook_registered_at: data.webhook_registered_at,
           last_sync_at: data.last_sync_at,
@@ -342,6 +419,8 @@ export default {
           is_enabled: Boolean(data.is_enabled),
           api_base_url: data.api_base_url || 'https://api-ru.iiko.services',
           api_login: '',
+          app_id: data.app_id || '',
+          client_secret: '',
           iiko_organization_id: data.iiko_organization_id || '',
           iiko_organization_name: data.iiko_organization_name || '',
           terminal_group_id: data.terminal_group_id || '',
@@ -373,6 +452,8 @@ export default {
         const data = await iikoApi.discover(props.cafeId, {
           api_login: props.modelValue.api_login,
           api_base_url: props.modelValue.api_base_url,
+          app_id: props.modelValue.app_id,
+          client_secret: props.modelValue.client_secret,
           iiko_organization_id: props.modelValue.iiko_organization_id,
         })
         discoveredOrgs.value = data.organizations || []
@@ -473,6 +554,7 @@ export default {
       discoveredOrgs,
       discoveredTerminals,
       availableSections,
+      usesV2Display,
       discovering,
       registeringWebhook,
       syncing,
@@ -497,10 +579,48 @@ export default {
 
 <style scoped>
 .iiko-module-box {
-  border: 1px solid #d9e2ec;
+  border: 1px solid var(--border-color, #d9e2ec);
   border-radius: 8px;
   padding: 1rem;
-  background: #f8fafc;
+  background: var(--bg-surface-2, #f8fafc);
+}
+
+.iiko-v2-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+}
+
+.iiko-v2-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  color: var(--text-primary, #1e293b);
+}
+
+.global-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(79, 70, 229, 0.12));
+  color: var(--accent-text, #4f46e5);
+}
+
+.global-hint-inline {
+  font-size: 0.76rem;
+  color: var(--accent-text, #4f46e5);
+  font-weight: 500;
 }
 
 .iiko-toggle-header {
@@ -555,7 +675,7 @@ export default {
 .iiko-field label {
   font-size: 0.88rem;
   font-weight: 500;
-  color: #334155;
+  color: var(--text-primary, #334155);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -566,10 +686,11 @@ export default {
 .iiko-field input,
 .iiko-field select {
   padding: 0.65rem 0.75rem;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-color, #cbd5e1);
   border-radius: 4px;
   font-size: 0.92rem;
-  background: #fff;
+  background: var(--bg-input, #fff);
+  color: var(--text-primary, #1e293b);
 }
 
 .key-saved-badge {

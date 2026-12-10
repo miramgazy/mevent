@@ -224,6 +224,16 @@ CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_ALWAYS_EAGER = get_env_bool('CELERY_TASK_ALWAYS_EAGER', False)
+CELERY_BEAT_SCHEDULE = (
+    {
+        'dispatch-scheduled-iiko-syncs': {
+            'task': 'iiko_integration.tasks.dispatch_scheduled_iiko_syncs',
+            'schedule': 15 * 60,  # каждые 15 минут проверяет расписание всех организаций
+        },
+    }
+    if ENABLE_IIKO_MODULE
+    else {}
+)
 
 # Logging (stdout for Docker)
 LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO').upper()

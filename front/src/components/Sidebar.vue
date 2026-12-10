@@ -68,6 +68,21 @@
         <span v-show="!isCollapsed || mobileOpen">Календарь</span>
       </router-link>
 
+      <template v-if="isAdmin && !isSuperAdmin && userCafeId">
+        <div class="nav-divider"></div>
+        <div v-show="!isCollapsed || mobileOpen" class="nav-group-label">Заведение</div>
+
+        <router-link
+          :to="`/cafes/${userCafeId}/settings`"
+          class="side-link"
+          :title="isCollapsed ? 'Настройки заведения' : ''"
+          @click="mobileOpen = false"
+        >
+          <i class="fas fa-cog"></i>
+          <span v-show="!isCollapsed || mobileOpen">Настройки заведения</span>
+        </router-link>
+      </template>
+
       <template v-if="isSuperAdmin">
         <div class="nav-divider"></div>
         <div v-show="!isCollapsed || mobileOpen" class="nav-group-label">Управление</div>
@@ -129,6 +144,7 @@ const isAdmin = ref(false)
 const isAssistant = ref(false)
 const username = ref('')
 const userCafe = ref('')
+const userCafeId = ref(null)
 const mobileOpen = ref(false)
 const isCollapsed = ref(localStorage.getItem(STORAGE_KEY) === 'true')
 
@@ -159,6 +175,9 @@ const checkUserRole = async () => {
     username.value = data.username || localStorage.getItem('username') || ''
     if (data.cafe?.name) {
       userCafe.value = data.cafe.name
+    }
+    if (data.cafe?.id) {
+      userCafeId.value = data.cafe.id
     }
     localStorage.setItem('userRole', data.is_superuser ? 'superadmin' : data.role)
   } catch (err) {

@@ -30,9 +30,46 @@ export const iikoApi = {
     return data
   },
 
-  async triggerSync(cafeId, daysAhead = 90) {
-    const { data } = await axios.post(`/api/iiko/cafes/${cafeId}/sync/`, { days_ahead: daysAhead })
+  async triggerSync(cafeId, options = {}) {
+    const payload = typeof options === 'number' ? { days_ahead: options } : options
+    const { data } = await axios.post(`/api/iiko/cafes/${cafeId}/sync/`, payload)
     return data
+  },
+
+  async getSchedule(cafeId) {
+    const { data } = await axios.get(`/api/iiko/cafes/${cafeId}/schedule/`)
+    return data
+  },
+
+  async saveSchedule(cafeId, payload) {
+    const { data } = await axios.put(`/api/iiko/cafes/${cafeId}/schedule/`, payload)
+    return data
+  },
+
+  async getSyncRuns(cafeId, limit = 25) {
+    const { data } = await axios.get(`/api/iiko/cafes/${cafeId}/sync-runs/`, {
+      params: { limit },
+    })
+    return data
+  },
+
+  async getHalls(cafeId) {
+    const { data } = await axios.get(`/api/cafes/${cafeId}/halls/`)
+    return data
+  },
+
+  async createHall(cafeId, payload) {
+    const { data } = await axios.post(`/api/cafes/${cafeId}/halls/`, payload)
+    return data
+  },
+
+  async updateHall(cafeId, hallId, payload) {
+    const { data } = await axios.put(`/api/cafes/${cafeId}/halls/${hallId}/`, payload)
+    return data
+  },
+
+  async deleteHall(cafeId, hallId) {
+    await axios.delete(`/api/cafes/${cafeId}/halls/${hallId}/`)
   },
 
   async getEvents(cafeId) {

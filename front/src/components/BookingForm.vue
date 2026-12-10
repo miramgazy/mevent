@@ -13,6 +13,15 @@
                         {{ cafe.name }}
                     </option>
                 </select>
+                <label v-if="availableHalls.length">
+                    Банкетный зал:
+                    <select v-model="formData.hall">
+                        <option value="">— Не выбран —</option>
+                        <option v-for="hall in availableHalls" :key="hall.id" :value="hall.id">
+                            {{ hall.name }}{{ hall.capacity ? ` (до ${hall.capacity} чел.)` : '' }}
+                        </option>
+                    </select>
+                </label>
                 <label>
                     Имя клиента:
                     <input v-model="formData.client_name" type="text" required />
@@ -164,6 +173,7 @@ export default {
         return {
             formData: {
                 cafe: '',
+                hall: '',
                 client_name: '',
                 client_phone: '',
                 client_email: '',
@@ -252,6 +262,7 @@ export default {
                         // Создаем новый объект с данными для формы
                         this.formData = {
                             cafe: newVal.cafe?.id?.toString() || '',
+                            hall: newVal.hall || newVal.hall_data?.id || '',
                             client_name: newVal.client_name || '',
                             client_phone: newVal.client_phone || '',
                             client_email: newVal.client_email || '',
@@ -321,9 +332,23 @@ export default {
         },
         'formData.discount'() {
             this.calculateTotals()
+        },
+        'formData.cafe'(newCafeId, oldCafeId) {
+            if (oldCafeId && String(newCafeId) !== String(oldCafeId)) {
+                const validIds = new Set(this.availableHalls.map(h => String(h.id)))
+                if (this.formData.hall && !validIds.has(String(this.formData.hall))) {
+                    this.formData.hall = ''
+                }
+            }
         }
     },
     computed: {
+        availableHalls() {
+            if (!this.formData.cafe) return []
+            const cafe = this.cafes.find(c => String(c.id) === String(this.formData.cafe))
+            if (!cafe || !Array.isArray(cafe.halls)) return []
+            return cafe.halls.filter(h => h.is_active || String(h.id) === String(this.formData.hall))
+        },
         discountAmount() {
             const total = parseInt(this.formData.total_price) || 0;
             if (this.formData.discount_type === 'percent') {
@@ -450,6 +475,7 @@ export default {
                     number_of_people: parseInt(this.formData.number_of_people) || 1,
                     duration_hours: parseInt(this.formData.duration_hours) || 2,
                     cafe: parseInt(this.formData.cafe),
+                    hall: this.formData.hall ? parseInt(this.formData.hall) : null,
                     client_name: this.formData.client_name.trim(),
                     client_phone: this.formData.client_phone.trim(),
                     event_name: this.formData.event_name.trim(),
@@ -556,6 +582,7 @@ export default {
         closeForm() {
             this.formData = {
                 cafe: '',
+                hall: '',
                 client_name: '',
                 client_phone: '',
                 client_email: '',

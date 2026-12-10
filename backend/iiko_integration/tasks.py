@@ -89,19 +89,48 @@ def sync_iiko_nomenclature_task(self, cafe_id: int):
 
 
 @shared_task(bind=True, max_retries=2, retry_backoff=True)
-def sync_iiko_reserves_task(self, cafe_id: int, days_ahead: int = 90):
+def sync_iiko_reserves_task(
+    self,
+    cafe_id: int,
+    days_ahead: int | None = None,
+    days_back: int | None = None,
+    trigger: str = 'manual',
+):
     config = IikoOrganizationConfig.objects.select_related('cafe').filter(cafe_id=cafe_id, is_enabled=True).first()
     if not config:
         return {'status': 'disabled'}
 
-    now = timezone.now()
-    date_from = (now - timedelta(days=1)).strftime('%Y-%m-%d 00:00:00.000')
-    date_to = (now + timedelta(days=days_ahead)).strftime('%Y-%m-%d 23:59:59.000')
+    effective_ahead = int(days_ahead if days_ahead is not None else (config.sync_days_ahead or 90))
+    effective_back = int(days_back if days_back is not None else (config.sync_days_back or 1))
+
+    now = timezone.localtime(timezone.now())
+    date_from = (now - timedelta(days=effective_back)).strftime('%Y-%m-%d 00:00:00.000')
+    date_to = (now + timedelta(days=effective_ahead)).strftime('%Y-%m-%d 23:59:59.000')
 
     try:
-        return sync_upcoming_reserves_for_cafe(config, date_from, date_to)
+        return sync_upcoming_reserves_for_cafe(config, date_from, date_to, trigger=trigger)
     except IikoApiError as exc:
-        config.last_error = str(exc)
-        config.save(update_fields=['last_error'])
         logger.error("Failed to sync iiko reserves for cafe %s: %s", cafe_id, exc)
         raise
+
+
+@shared_task
+def dispatch_scheduled_iiko_syncs():
+    """
+    Периодическая задача Celery Beat (запускается каждые 15 минут).
+    Проверяет расписание (дневное окно + интервал) для каждой организации и запускает выгрузку.
+    """
+    now = timezone.now()
+    configs = IikoOrganizationConfig.objects.select_related('cafe').filter(
+        is_enabled=True,
+        auto_sync_enabled=True,
+    )
+
+    dispatched = []
+    for config in configs:
+        if config.is_due_for_scheduled_sync(now=now):
+            sync_iiko_reserves_task.delay(config.cafe_id, trigger='scheduled')
+            dispatched.append(config.cafe_id)
+            logger.info("Dispatched scheduled iiko sync for cafe %s (%s)", config.cafe_id, config.cafe.name)
+
+    return {'dispatched_cafe_ids': dispatched}

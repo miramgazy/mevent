@@ -58,6 +58,37 @@ class Cafe(models.Model):
         return None
 
 
+class CafeHall(models.Model):
+    cafe = models.ForeignKey(Cafe, on_delete=models.CASCADE, related_name='halls')
+    name = models.CharField(max_length=255, verbose_name="Название зала")
+    capacity = models.PositiveIntegerField(null=True, blank=True, verbose_name="Вместимость")
+    color = models.CharField(max_length=20, default='#4f46e5', verbose_name="Цвет в календаре")
+    is_active = models.BooleanField(default=True, verbose_name="Активен")
+
+    # Привязка к столу/секции в iikoFront (1 стол в iiko = 1 зал в Mevent)
+    iiko_section_id = models.CharField(max_length=64, blank=True, default='')
+    iiko_table_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    iiko_table_label = models.CharField(max_length=255, blank=True, default='')
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'Зал заведения'
+        verbose_name_plural = 'Залы заведений'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['cafe', 'iiko_table_id'],
+                condition=models.Q(iiko_table_id__isnull=False) & ~models.Q(iiko_table_id=''),
+                name='unique_cafe_iiko_table_hall',
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.cafe.name})"
+
+
 class BanquetBooking(models.Model):
     SOURCE_CHOICES = [
         ('manual', 'Вручную'),
@@ -65,6 +96,14 @@ class BanquetBooking(models.Model):
     ]
 
     cafe = models.ForeignKey(Cafe, on_delete=models.CASCADE, related_name='bookings')
+    hall = models.ForeignKey(
+        CafeHall,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='bookings',
+        verbose_name="Зал",
+    )
     assistant = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -128,6 +167,9 @@ class BanquetBooking(models.Model):
         ]
 
     def save(self, *args, **kwargs):
+        if self.hall_id and self.hall:
+            self.hall_info = self.hall.name
+
         prepayment = Decimal(self.prepayment or 0)
         discount = Decimal(self.discount or 0)
 

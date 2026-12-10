@@ -68,7 +68,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: celery -A mevent worker --loglevel=info --concurrency=2
+    command: celery -A mevent worker --beat --schedule=/tmp/celerybeat-schedule --loglevel=info --concurrency=2
     env_file:
       - .env
     environment:

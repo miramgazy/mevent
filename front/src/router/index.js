@@ -7,6 +7,7 @@ import UsersManagement from '../views/UsersManagement.vue'
 import CalendarView from '../views/CalendarView.vue'
 import PublicCalendar from '../views/PublicCalendar.vue'
 import SettingsView from '../views/SettingsView.vue'
+import OrganizationSettingsView from '../views/OrganizationSettingsView.vue'
 
 const router = createRouter({
     history: createWebHistory(),
@@ -49,6 +50,12 @@ const router = createRouter({
             meta: { requiresAuth: true, requiresSuperAdmin: true }
         },
         {
+            path: '/cafes/:id/settings',
+            name: 'organization-settings',
+            component: OrganizationSettingsView,
+            meta: { requiresAuth: true, requiresCafeAdminOrSuperAdmin: true }
+        },
+        {
             path: '/users',
             name: 'users',
             component: UsersManagement,
@@ -82,6 +89,14 @@ router.beforeEach((to, from, next) => {
         // Проверка на суперадмина для защищенных маршрутов
         if (to.matched.some(record => record.meta.requiresSuperAdmin)) {
             if (userRole !== 'superadmin') {
+                next('/bookings')
+                return
+            }
+        }
+
+        // Проверка на суперадмина или администратора (менеджера) заведения
+        if (to.matched.some(record => record.meta.requiresCafeAdminOrSuperAdmin)) {
+            if (userRole !== 'superadmin' && userRole !== 'admin') {
                 next('/bookings')
                 return
             }

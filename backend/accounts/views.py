@@ -19,9 +19,16 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.decorators import api_view, permission_classes
 
-from .models import BanquetBooking, Cafe, User, PasswordResetAttempt, PrepaymentHistory
+from .models import BanquetBooking, Cafe, CafeHall, User, PasswordResetAttempt, PrepaymentHistory
 from .permissions import IsAdminUserRole, IsSuperAdmin
-from .serializers import RegisterUserSerializer, BanquetBookingSerializer, CafeSerializer, UserSerializer, PrepaymentHistorySerializer
+from .serializers import (
+    RegisterUserSerializer,
+    BanquetBookingSerializer,
+    CafeSerializer,
+    CafeHallSerializer,
+    UserSerializer,
+    PrepaymentHistorySerializer,
+)
 from .tasks import (
     send_booking_confirmation_email_task,
     send_booking_confirmation_sms_task,
@@ -196,7 +203,7 @@ class BanquetBookingListView(generics.ListAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = BanquetBooking.objects.select_related(
-            'cafe', 'assistant'
+            'cafe', 'hall', 'assistant'
         ).prefetch_related('items', 'prepayment_history__assistant')
 
         if user.is_superuser:
@@ -205,6 +212,10 @@ class BanquetBookingListView(generics.ListAPIView):
                 queryset = queryset.filter(cafe_id=cafe_id)
         else:
             queryset = queryset.filter(cafe=user.cafe)
+
+        hall_id = self.request.query_params.get('hall')
+        if hall_id:
+            queryset = queryset.filter(hall_id=hall_id)
 
         return queryset.order_by('date', 'time')
         
@@ -510,6 +521,82 @@ def update_user(request, user_id):
         return Response(serializer.data)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+class CafeHallListCreateView(APIView):
+    """
+    Список и создание залов заведения.
+    GET — суперадмин или любой сотрудник этого кафе.
+    POST — суперадмин или администратор (менеджер) этого кафе.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _get_cafe(self, cafe_id):
+        try:
+            return Cafe.objects.get(pk=cafe_id)
+        except Cafe.DoesNotExist:
+            raise Http404
+
+    def _can_read(self, user, cafe):
+        return bool(user.is_superuser or user.cafe_id == cafe.id)
+
+    def _can_manage(self, user, cafe):
+        return bool(user.is_superuser or (user.role == 'admin' and user.cafe_id == cafe.id))
+
+    def get(self, request, cafe_id):
+        cafe = self._get_cafe(cafe_id)
+        if not self._can_read(request.user, cafe):
+            return Response({'error': 'Нет доступа к залам этого заведения'}, status=status.HTTP_403_FORBIDDEN)
+        halls = CafeHall.objects.filter(cafe=cafe)
+        return Response(CafeHallSerializer(halls, many=True).data)
+
+    def post(self, request, cafe_id):
+        cafe = self._get_cafe(cafe_id)
+        if not self._can_manage(request.user, cafe):
+            return Response(
+                {'error': 'Только суперадмин или администратор заведения может управлять залами'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        serializer = CafeHallSerializer(data=request.data)
+        if serializer.is_valid():
+            hall = serializer.save(cafe=cafe)
+            return Response(CafeHallSerializer(hall).data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CafeHallDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _get_hall(self, cafe_id, hall_id):
+        try:
+            return CafeHall.objects.select_related('cafe').get(pk=hall_id, cafe_id=cafe_id)
+        except CafeHall.DoesNotExist:
+            raise Http404
+
+    def _can_manage(self, user, cafe_id):
+        return bool(user.is_superuser or (user.role == 'admin' and user.cafe_id == cafe_id))
+
+    def put(self, request, cafe_id, hall_id):
+        if not self._can_manage(request.user, cafe_id):
+            return Response({'error': 'Нет прав на редактирование зала'}, status=status.HTTP_403_FORBIDDEN)
+        hall = self._get_hall(cafe_id, hall_id)
+        serializer = CafeHallSerializer(hall, data=request.data, partial=True)
+        if serializer.is_valid():
+            hall = serializer.save()
+            # Обновляем отображаемое hall_info у привязанных броней при переименовании зала
+            BanquetBooking.objects.filter(hall=hall).update(hall_info=hall.name)
+            return Response(CafeHallSerializer(hall).data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, cafe_id, hall_id):
+        return self.put(request, cafe_id, hall_id)
+
+    def delete(self, request, cafe_id, hall_id):
+        if not self._can_manage(request.user, cafe_id):
+            return Response({'error': 'Нет прав на удаление зала'}, status=status.HTTP_403_FORBIDDEN)
+        hall = self._get_hall(cafe_id, hall_id)
+        hall.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class PublicCalendarView(APIView):
     permission_classes = [AllowAny]
 
@@ -534,43 +621,57 @@ class PublicCalendarView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+        halls_data = [
+            {
+                'id': h.id,
+                'name': h.name,
+                'capacity': h.capacity,
+                'color': h.color,
+            }
+            for h in CafeHall.objects.filter(cafe=cafe, is_active=True)
+        ]
+
         # Получаем параметры дат из запроса
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
 
         if not start_date or not end_date:
-            # Если запрос без дат, возвращаем только информацию о кафе
+            # Если запрос без дат, возвращаем только информацию о кафе и залах
             return Response({
                 'name': cafe.name,
                 'instagram_account': cafe.instagram_account,
-                'logo_link': cafe.logo_link
+                'logo_link': cafe.logo_link,
+                'halls': halls_data,
             })
 
         # Получаем все бронирования для указанного периода
-        bookings = BanquetBooking.objects.filter(
+        bookings = BanquetBooking.objects.select_related('hall').filter(
             cafe=cafe,
             date__range=[start_date, end_date]
-        ).values('date', 'time', 'event_status')
+        )
 
         # Группируем бронирования по датам
         bookings_by_date = {}
         for booking in bookings:
-            date_str = booking['date'].isoformat()
+            date_str = booking.date.isoformat()
             if date_str not in bookings_by_date:
                 bookings_by_date[date_str] = []
             
-            # Добавляем только время и статус
             booking_info = {
-                'time': booking['time'].strftime('%H:%M'),
-                'status': booking['event_status']
+                'time': booking.time.strftime('%H:%M'),
+                'status': booking.event_status,
+                'hall_id': booking.hall_id,
+                'hall_name': booking.hall.name if booking.hall else (booking.hall_info or None),
+                'hall_color': booking.hall.color if booking.hall else None,
             }
             bookings_by_date[date_str].append(booking_info)
 
-        # Возвращаем информацию о кафе и бронированиях
+        # Возвращаем информацию о кафе, залах и бронированиях
         response_data = {
             'name': cafe.name,
             'instagram_account': cafe.instagram_account,
             'logo_link': cafe.logo_link,
+            'halls': halls_data,
             'bookings': bookings_by_date
         }
 

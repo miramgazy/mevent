@@ -11,13 +11,33 @@
                 <div class="header-content">
                     <h2 class="calendar-title">Календарь бронирований</h2>
                     <div v-if="isSuperAdmin" class="cafe-selector">
-                        <select v-model="selectedCafeId" class="cafe-select" @change="fetchBookings">
+                        <select v-model="selectedCafeId" class="cafe-select" @change="onCafeChange">
                             <option :value="null">Все заведения</option>
                             <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
                                 {{ cafe.name }}
                             </option>
                         </select>
                     </div>
+                </div>
+                <div v-if="availableHalls.length" class="hall-filter-bar">
+                    <button
+                        type="button"
+                        :class="['hall-filter-pill', { active: selectedHallId === null }]"
+                        @click="selectedHallId = null"
+                    >
+                        Все залы
+                    </button>
+                    <button
+                        v-for="hall in availableHalls"
+                        :key="hall.id"
+                        type="button"
+                        :class="['hall-filter-pill', { active: selectedHallId === hall.id }]"
+                        :style="selectedHallId === hall.id ? { borderColor: hall.color, backgroundColor: hall.color + '20' } : {}"
+                        @click="selectedHallId = hall.id"
+                    >
+                        <span class="hall-color-dot" :style="{ backgroundColor: hall.color }"></span>
+                        <span>{{ hall.name }}</span>
+                    </button>
                 </div>
                 <div v-if="isAdmin || isSuperAdmin" class="show-cancelled-wrapper">
                     <label class="show-cancelled-label">
@@ -85,8 +105,15 @@
                                         v-for="event in day.events"
                                         :key="event.id"
                                         class="event-dot"
-                                        :class="[event.status, { 'mobile-view': isMobileView }]"
+                                        :class="[event.status, { 'mobile-view': isMobileView, 'has-hall-color': Boolean(event.hall_data?.color) }]"
+                                        :style="event.hall_data?.color ? { borderLeft: '4px solid ' + event.hall_data.color } : {}"
+                                        :title="event.hall_data?.name ? `${formatTime(event.time)} · ${event.hall_data.name} · ${event.title}` : `${formatTime(event.time)} · ${event.title}`"
                                         @click.stop="showEventDetails(event, day)">
+                                        <span
+                                            v-if="event.hall_data?.color"
+                                            class="event-hall-dot"
+                                            :style="{ backgroundColor: event.hall_data.color }"
+                                        ></span>
                                         <span class="event-time">{{ formatTime(event.time) }}</span>
                                         <span class="event-title" v-if="!isMobileView">{{ event.title }}</span>
                                     </div>
@@ -132,7 +159,17 @@
                                     />
                                     <span v-else>Нет данных</span>
                                 </p>
-                                <p v-if="event.hall_info"><strong>Зал / Столы:</strong> {{ event.hall_info }}</p>
+                                <p v-if="event.hall_data">
+                                    <strong>Зал:</strong>
+                                    <span
+                                        class="modal-hall-badge"
+                                        :style="{ borderColor: event.hall_data.color, backgroundColor: event.hall_data.color + '1a' }"
+                                    >
+                                        <span class="hall-color-dot" :style="{ backgroundColor: event.hall_data.color }"></span>
+                                        {{ event.hall_data.name }}
+                                    </span>
+                                </p>
+                                <p v-else-if="event.hall_info"><strong>Зал / Столы:</strong> {{ event.hall_info }}</p>
                                 <p><strong>Количество гостей:</strong> {{ event.number_of_people }} чел.</p>
                                 <p><strong>Цена за гостя:</strong> {{ formatPrice(event.price_per_visitor) }}</p>
                                 <p><strong>Предоплата:</strong> {{ formatPrice(event.prepayment) }}</p>
@@ -295,6 +332,7 @@ export default {
             selectedTime: null,
             cafes: [],
             selectedCafeId: null,
+            selectedHallId: null,
             isAdmin: false,
             isAssistant: false,
             isSuperAdmin: false,
@@ -343,6 +381,20 @@ export default {
             const selectedCafe = this.cafes.find(cafe => cafe.id === this.selectedCafeId);
             return selectedCafe ? selectedCafe.name : '';
         },
+        availableHalls() {
+            let targetCafe = null
+            if (this.isSuperAdmin) {
+                if (this.selectedCafeId) {
+                    targetCafe = this.cafes.find(c => c.id === this.selectedCafeId)
+                } else if (this.cafes.length === 1) {
+                    targetCafe = this.cafes[0]
+                }
+            } else {
+                targetCafe = this.cafes[0]
+            }
+            if (!targetCafe || !Array.isArray(targetCafe.halls)) return []
+            return targetCafe.halls.filter(h => h.is_active)
+        },
         calendarDays() {
             const start = startOfMonth(this.currentDate)
             const end = endOfMonth(this.currentDate)
@@ -369,6 +421,9 @@ export default {
             return days.map(date => {
                 const dayEvents = this.bookings.filter(booking => {
                     if (!this.showCancelled && booking.event_status === 'cancelled') {
+                        return false;
+                    }
+                    if (this.selectedHallId !== null && booking.hall !== this.selectedHallId) {
                         return false;
                     }
                     const bookingDate = parseISO(`${booking.date}T${booking.time}`)
@@ -416,13 +471,15 @@ export default {
                 this.isAssistant = response.data.role === 'assistant'
                 this.isSuperAdmin = response.data.is_superuser
 
-                if (this.isSuperAdmin) {
-                    await this.fetchCafes()
-                }
+                await this.fetchCafes()
             } catch (error) {
                 console.error('Error fetching user role:', error)
                 this.error = 'Ошибка при получении роли пользователя'
             }
+        },
+        onCafeChange() {
+            this.selectedHallId = null
+            this.fetchBookings()
         },
         async fetchCafes() {
             try {
@@ -756,6 +813,70 @@ export default {
     color: #2c3e50;
     background-color: white;
     cursor: pointer;
+}
+
+.hall-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color, #e2e8f0);
+}
+
+.hall-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-color, #cbd5e1);
+    background: var(--bg-surface-2, #f8fafc);
+    color: var(--text-primary, #1e293b);
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.hall-filter-pill:hover {
+    border-color: var(--accent, #4f46e5);
+}
+
+.hall-filter-pill.active {
+    border-color: var(--accent, #4f46e5);
+    background: var(--accent-soft, rgba(79, 70, 229, 0.12));
+    font-weight: 600;
+}
+
+.hall-color-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
+}
+
+.event-hall-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+}
+
+.modal-hall-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.18rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid;
+    font-size: 0.84rem;
+    font-weight: 600;
+    margin-left: 0.35rem;
 }
 
 .calendar-grid {

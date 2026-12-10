@@ -10,10 +10,12 @@ from rest_framework.views import APIView
 from accounts.models import Cafe
 from accounts.permissions import IsSuperAdmin
 from .client import IikoApiError, IikoCloudClient
-from .models import IikoOrganizationConfig, IikoWebhookEvent
+from .models import IikoOrganizationConfig, IikoSyncRun, IikoWebhookEvent
 from .serializers import (
     IikoEditPolicySerializer,
     IikoOrganizationConfigSerializer,
+    IikoScheduleConfigSerializer,
+    IikoSyncRunSerializer,
     IikoWebhookEventSerializer,
 )
 from .tasks import process_iiko_webhook_task, sync_iiko_reserves_task
@@ -27,6 +29,12 @@ def _get_or_create_config(cafe_id: int) -> IikoOrganizationConfig:
     return config
 
 
+def _can_manage_cafe_schedule(user, cafe_id: int) -> bool:
+    if user.is_superuser:
+        return True
+    return user.role == 'admin' and user.cafe_id == cafe_id
+
+
 class IikoModuleStatusView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -36,7 +44,7 @@ class IikoModuleStatusView(APIView):
 
 class IikoCafeConfigView(APIView):
     """
-    Только суперадмин управляет подключением и настройками iikoCloud для заведения.
+    Только суперадмин управляет API-ключом, ID организации и подключением iikoCloud.
     """
 
     permission_classes = [IsAuthenticated, IsSuperAdmin]
@@ -60,9 +68,34 @@ class IikoCafeConfigView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+class IikoCafeScheduleView(APIView):
+    """
+    Настройка расписания выгрузки и режимов импорта.
+    Доступна суперадмину и администратору (менеджеру) своего заведения (без доступа к API-ключу iiko).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
+            return Response({'error': 'Нет доступа к настройкам этого заведения.'}, status=status.HTTP_403_FORBIDDEN)
+        config = _get_or_create_config(cafe_id)
+        return Response(IikoScheduleConfigSerializer(config).data)
+
+    def put(self, request, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
+            return Response({'error': 'Нет прав на изменение расписания выгрузки.'}, status=status.HTTP_403_FORBIDDEN)
+        config = _get_or_create_config(cafe_id)
+        serializer = IikoScheduleConfigSerializer(config, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
 class IikoDiscoverView(APIView):
     """
-    Проверяет api_login в iikoCloud и возвращает список организаций, терминальных групп и залов.
+    Проверяет api_login в iikoCloud и возвращает список организаций, терминальных групп, залов и столов.
     """
 
     permission_classes = [IsAuthenticated, IsSuperAdmin]
@@ -71,15 +104,22 @@ class IikoDiscoverView(APIView):
         config = _get_or_create_config(cafe_id)
         api_login = (request.data.get('api_login') or config.api_login or '').strip()
         api_base_url = (request.data.get('api_base_url') or config.api_base_url or 'https://api-ru.iiko.services').strip()
+        app_id = (request.data.get('app_id') or '').strip()
+        client_secret = (request.data.get('client_secret') or '').strip()
         selected_org_id = (request.data.get('iiko_organization_id') or config.iiko_organization_id or '').strip()
 
         if not api_login:
             return Response(
-                {'error': 'Введите API Login (ключ iikoCloud) перед проверкой подключения.'},
+                {'error': 'Введите API Key / apiLogin (ключ заведения iikoCloud) перед проверкой подключения.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        client = IikoCloudClient(api_login=api_login, base_url=api_base_url)
+        client = config.build_client(
+            api_login=api_login,
+            api_base_url=api_base_url,
+            app_id=app_id,
+            client_secret=client_secret,
+        )
         try:
             organizations = client.get_organizations()
             org_ids = [o['id'] for o in organizations if o.get('id')]
@@ -109,10 +149,6 @@ class IikoDiscoverView(APIView):
 
 
 class IikoRegisterWebhookView(APIView):
-    """
-    Регистрирует вебхук Mevent в настройках организации iikoCloud (/api/1/webhooks/update_settings).
-    """
-
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, cafe_id):
@@ -126,7 +162,7 @@ class IikoRegisterWebhookView(APIView):
         custom_uri = (request.data.get('webhook_url') or '').strip()
         webhook_url = custom_uri or request.build_absolute_uri(f"/api/iiko/webhook/{config.webhook_token}/")
 
-        client = IikoCloudClient(api_login=config.api_login, base_url=config.api_base_url)
+        client = config.build_client()
         try:
             client.update_webhook_settings(
                 organization_id=config.iiko_organization_id,
@@ -150,33 +186,55 @@ class IikoRegisterWebhookView(APIView):
 class IikoManualSyncView(APIView):
     """
     Запускает фоновую синхронизацию номенклатуры и предстоящих банкетов/резервов через Celery.
+    Доступно суперадмину и администратору своего заведения.
     """
 
-    permission_classes = [IsAuthenticated, IsSuperAdmin]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
+            return Response({'error': 'Нет прав на запуск синхронизации для этого заведения.'}, status=status.HTTP_403_FORBIDDEN)
+
         config = _get_or_create_config(cafe_id)
         if not config.is_enabled:
             return Response({'error': 'Модуль iikoCloud выключен для этого кафе.'}, status=status.HTTP_400_BAD_REQUEST)
         if not config.api_login or not config.iiko_organization_id:
             return Response(
-                {'error': 'Укажите API Login и ID организации iikoCloud.'},
+                {'error': 'Интеграция iikoCloud не настроена (обратитесь к суперадмину).'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        days_ahead = int(request.data.get('days_ahead', 90))
-        task = sync_iiko_reserves_task.delay(config.cafe_id, days_ahead=days_ahead)
+        days_ahead = request.data.get('days_ahead')
+        days_back = request.data.get('days_back')
+        task = sync_iiko_reserves_task.delay(
+            config.cafe_id,
+            days_ahead=int(days_ahead) if days_ahead is not None else None,
+            days_back=int(days_back) if days_back is not None else None,
+            trigger='manual',
+        )
         return Response({
             'message': 'Синхронизация с iikoCloud поставлена в очередь.',
             'task_id': task.id,
         }, status=status.HTTP_202_ACCEPTED)
 
 
-class IikoWebhookEventsListView(APIView):
+class IikoSyncRunsListView(APIView):
     """
-    Последние 30 входящих вебхук-событий организации для диагностики.
+    Последние 20 запусков синхронизации (ручных и по расписанию).
+    Доступно суперадмину и администратору своего заведения.
     """
 
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
+            return Response({'error': 'Нет доступа к журналу синхронизации.'}, status=status.HTTP_403_FORBIDDEN)
+        cafe = get_object_or_404(Cafe, pk=cafe_id)
+        runs = IikoSyncRun.objects.filter(cafe=cafe)[:20]
+        return Response(IikoSyncRunSerializer(runs, many=True).data)
+
+
+class IikoWebhookEventsListView(APIView):
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def get(self, request, cafe_id):
@@ -187,20 +245,10 @@ class IikoWebhookEventsListView(APIView):
 
 
 class IikoEditPolicyView(APIView):
-    """
-    Переключатель права редактирования импортированных из iiko заявок.
-    Доступен суперадмину и менеджеру/администратору (role='admin') своего заведения.
-    """
-
     permission_classes = [IsAuthenticated]
 
-    def _check_access(self, user, cafe_id: int) -> bool:
-        if user.is_superuser:
-            return True
-        return user.role == 'admin' and user.cafe_id == cafe_id
-
     def get(self, request, cafe_id):
-        if not self._check_access(request.user, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
             return Response({'error': 'Нет прав на просмотр политики редактирования.'}, status=status.HTTP_403_FORBIDDEN)
         config = _get_or_create_config(cafe_id)
         return Response({
@@ -210,7 +258,7 @@ class IikoEditPolicyView(APIView):
         })
 
     def patch(self, request, cafe_id):
-        if not self._check_access(request.user, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
             return Response(
                 {'error': 'Только менеджер заведения или суперадмин может менять право редактирования.'},
                 status=status.HTTP_403_FORBIDDEN,
@@ -231,11 +279,6 @@ class IikoEditPolicyView(APIView):
 
 
 class IikoWebhookReceiverView(APIView):
-    """
-    Приёмник вебхуков от iikoCloud API.
-    Всегда отвечает HTTP 200 максимально быстро (< 3 секунд), передавая обработку в Celery.
-    """
-
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -246,8 +289,6 @@ class IikoWebhookReceiverView(APIView):
 
         auth_header = (request.headers.get('Authorization') or '').strip()
         if not auth_header:
-            # URL содержит уникальный непредсказуемый UUID webhook_token;
-            # если iikoWeb настроен вручную без authToken, допускаем запрос по валидному webhook_token URL.
             return True
 
         token = auth_header[7:].strip() if auth_header.lower().startswith('bearer ') else auth_header

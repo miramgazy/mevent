@@ -7,10 +7,17 @@
         <p class="page-subtitle">Сортировка, фильтрация, настройка колонок и экспорт в Excel</p>
       </div>
       <div class="header-right">
-        <select v-if="isSuperAdmin" v-model="selectedCafeId" class="modern-select">
+        <select v-if="isSuperAdmin" v-model="selectedCafeId" class="modern-select" @change="selectedHallId = null">
           <option :value="null">Все заведения</option>
           <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
             {{ cafe.name }}
+          </option>
+        </select>
+
+        <select v-if="availableHalls.length" v-model="selectedHallId" class="modern-select">
+          <option :value="null">Все залы</option>
+          <option v-for="hall in availableHalls" :key="hall.id" :value="hall.id">
+            {{ hall.name }}
           </option>
         </select>
 
@@ -213,7 +220,11 @@
                         iiko
                       </span>
                     </div>
-                    <div v-if="row.original.hall_info" class="cell-sub">{{ row.original.hall_info }}</div>
+                    <div v-if="row.original.hall_data" class="table-hall-pill">
+                      <span class="table-hall-dot" :style="{ backgroundColor: row.original.hall_data.color }"></span>
+                      <span>{{ row.original.hall_data.name }}</span>
+                    </div>
+                    <div v-else-if="row.original.hall_info" class="cell-sub">{{ row.original.hall_info }}</div>
                     <div v-if="row.original.items && row.original.items.length" class="cell-sub items-hint">
                       <i class="fas fa-utensils"></i> Блюд: {{ row.original.items.length }}
                     </div>
@@ -489,6 +500,7 @@ import IikoEditPolicyToggle from '../modules/iiko/IikoEditPolicyToggle.vue'
 const bookings = ref([])
 const cafes = ref([])
 const selectedCafeId = ref(null)
+const selectedHallId = ref(null)
 const loading = ref(false)
 const error = ref(null)
 
@@ -547,11 +559,30 @@ const activeIikoCafe = computed(() => {
   return ownCafe && ownCafe.iiko_enabled ? ownCafe : null
 })
 
+const availableHalls = computed(() => {
+  let cafe = null
+  if (isSuperAdmin.value) {
+    if (selectedCafeId.value !== null) {
+      cafe = cafes.value.find((c) => c.id === selectedCafeId.value)
+    } else if (cafes.value.length === 1) {
+      cafe = cafes.value[0]
+    }
+  } else {
+    cafe = cafes.value[0]
+  }
+  if (!cafe || !Array.isArray(cafe.halls)) return []
+  return cafe.halls.filter((h) => h.is_active)
+})
+
 const filteredData = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return bookings.value.filter((b) => {
     if (isSuperAdmin.value && selectedCafeId.value !== null) {
       if (!b.cafe || b.cafe.id !== selectedCafeId.value) return false
+    }
+
+    if (selectedHallId.value !== null && b.hall !== selectedHallId.value) {
+      return false
     }
 
     if (statusFilter.value === 'active') {
@@ -570,6 +601,7 @@ const filteredData = computed(() => {
         b.client_phone,
         b.client_email,
         b.hall_info,
+        b.hall_data?.name,
         b.cafe?.name,
       ]
         .filter(Boolean)
@@ -836,6 +868,7 @@ const resetFilters = () => {
   endDate.value = ''
   statusFilter.value = 'active'
   selectedCafeId.value = null
+  selectedHallId.value = null
 }
 
 const showCreateForm = () => {
@@ -1608,6 +1641,24 @@ onBeforeUnmount(() => {
   gap: 0.5rem;
   font-size: 0.9rem;
   font-weight: 500;
+}
+
+.table-hall-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-top: 0.2rem;
+}
+
+.table-hall-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
 }
 
 @media (max-width: 768px) {

@@ -5,10 +5,18 @@
             <div class="header-actions">
                 <!-- Добавляем селектор кафе для суперадмина -->
                 <div v-if="isSuperAdmin" class="cafe-selector">
-                    <select v-model="selectedCafeId" class="cafe-select">
+                    <select v-model="selectedCafeId" class="cafe-select" @change="selectedHallId = null">
                         <option :value="null">Все заведения</option>
                         <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
                             {{ cafe.name }}
+                        </option>
+                    </select>
+                </div>
+                <div v-if="availableHalls.length" class="cafe-selector">
+                    <select v-model="selectedHallId" class="cafe-select">
+                        <option :value="null">Все залы</option>
+                        <option v-for="hall in availableHalls" :key="hall.id" :value="hall.id">
+                            {{ hall.name }}
                         </option>
                     </select>
                 </div>
@@ -62,6 +70,10 @@
                 <div class="booking-main-info">
                     <p><i class="fas fa-user"></i> {{ booking.client_name }}</p>
                     <p><i class="fas fa-clock"></i> {{ formatTime(booking.time) }}</p>
+                    <p v-if="booking.hall_data" class="hall-pill-inline">
+                        <span class="hall-dot-sm" :style="{ backgroundColor: booking.hall_data.color }"></span>
+                        <span>{{ booking.hall_data.name }}</span>
+                    </p>
                     <PhoneActions :phone-number="booking.client_phone" @copied="showCopiedMessage" @error="handleError" />
                 </div>
 
@@ -247,6 +259,7 @@ export default {
             isAssistant: false,
             isSuperAdmin: false,
             selectedCafeId: null,
+            selectedHallId: null,
             confirmationBooking: null,
             showDeleteModal: false,
             bookingToDelete: null,
@@ -274,6 +287,20 @@ export default {
             const ownCafe = this.cafes[0];
             return ownCafe && ownCafe.iiko_enabled ? ownCafe : null;
         },
+        availableHalls() {
+            let cafe = null;
+            if (this.isSuperAdmin) {
+                if (this.selectedCafeId !== null) {
+                    cafe = this.cafes.find(c => c.id === this.selectedCafeId);
+                } else if (this.cafes.length === 1) {
+                    cafe = this.cafes[0];
+                }
+            } else {
+                cafe = this.cafes[0];
+            }
+            if (!cafe || !Array.isArray(cafe.halls)) return [];
+            return cafe.halls.filter(h => h.is_active);
+        },
         visibleBookings() {
             const now = new Date();
             now.setHours(0, 0, 0, 0);
@@ -286,6 +313,10 @@ export default {
                         if (!booking.cafe || booking.cafe.id !== this.selectedCafeId) {
                             return false;
                         }
+                    }
+
+                    if (this.selectedHallId !== null && booking.hall !== this.selectedHallId) {
+                        return false;
                     }
 
                     // Не показываем отмененные брони
@@ -1337,5 +1368,20 @@ export default {
 .fade-leave-to {
     opacity: 0;
     transform: translateX(30px);
+}
+
+.hall-pill-inline {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 600;
+}
+
+.hall-dot-sm {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
 }
 </style>
