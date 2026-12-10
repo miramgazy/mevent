@@ -145,6 +145,12 @@ class IikoOrganizationConfig(models.Model):
         plain = self.get_client_secret()
         return mask_secret(plain) if plain else ('••••••••' if self.client_secret_encrypted else '')
 
+    def get_effective_api_login(self) -> str:
+        if self.api_login and self.api_login.strip():
+            return self.api_login.strip()
+        from system_settings.models import SystemSettings
+        return SystemSettings.get_solo().get_iiko_api_login()
+
     def get_effective_app_id(self) -> str:
         if self.app_id and self.app_id.strip():
             return self.app_id.strip()
@@ -164,8 +170,8 @@ class IikoOrganizationConfig(models.Model):
 
     def build_client(self, api_login=None, api_base_url=None, app_id=None, client_secret=None):
         from .client import IikoCloudClient
-        effective_api_login = (api_login if api_login is not None else self.api_login) or self.api_login
-        effective_base_url = (api_base_url if api_base_url is not None else self.api_base_url) or self.api_base_url
+        effective_api_login = (api_login or '').strip() or self.get_effective_api_login()
+        effective_base_url = (api_base_url or '').strip() or self.api_base_url
         effective_app_id = (app_id or '').strip() or self.get_effective_app_id()
         effective_secret = (client_secret or '').strip() or self.get_effective_client_secret()
         return IikoCloudClient(
@@ -187,7 +193,7 @@ class IikoOrganizationConfig(models.Model):
     def is_due_for_scheduled_sync(self, now=None) -> bool:
         if not self.is_enabled or not self.auto_sync_enabled:
             return False
-        if not self.api_login or not self.iiko_organization_id:
+        if not self.get_effective_api_login() or not self.iiko_organization_id:
             return False
 
         now_dt = now or timezone.now()

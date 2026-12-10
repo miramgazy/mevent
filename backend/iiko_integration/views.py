@@ -102,7 +102,7 @@ class IikoDiscoverView(APIView):
 
     def post(self, request, cafe_id):
         config = _get_or_create_config(cafe_id)
-        api_login = (request.data.get('api_login') or config.api_login or '').strip()
+        api_login = (request.data.get('api_login') or config.get_effective_api_login() or '').strip()
         api_base_url = (request.data.get('api_base_url') or config.api_base_url or 'https://api-ru.iiko.services').strip()
         app_id = (request.data.get('app_id') or '').strip()
         client_secret = (request.data.get('client_secret') or '').strip()
@@ -110,7 +110,7 @@ class IikoDiscoverView(APIView):
 
         if not api_login:
             return Response(
-                {'error': 'Введите API Key / apiLogin (ключ заведения iikoCloud) перед проверкой подключения.'},
+                {'error': 'Введите iiko API Login (apiKey) в настройках заведения или в «Системных настройках».'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -153,9 +153,9 @@ class IikoRegisterWebhookView(APIView):
 
     def post(self, request, cafe_id):
         config = _get_or_create_config(cafe_id)
-        if not config.api_login or not config.iiko_organization_id:
+        if not config.get_effective_api_login() or not config.iiko_organization_id:
             return Response(
-                {'error': 'Сначала сохраните API Login и выберите организацию iikoCloud.'},
+                {'error': 'Сначала сохраните iiko API Login (apiKey) и выберите организацию iikoCloud.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -198,7 +198,7 @@ class IikoManualSyncView(APIView):
         config = _get_or_create_config(cafe_id)
         if not config.is_enabled:
             return Response({'error': 'Модуль iikoCloud выключен для этого кафе.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not config.api_login or not config.iiko_organization_id:
+        if not config.get_effective_api_login() or not config.iiko_organization_id:
             return Response(
                 {'error': 'Интеграция iikoCloud не настроена (обратитесь к суперадмину).'},
                 status=status.HTTP_400_BAD_REQUEST,

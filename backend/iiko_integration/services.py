@@ -150,7 +150,7 @@ def _extract_client_info(reserve_data: dict) -> tuple[str, str, str | None]:
 
 
 def sync_nomenclature_for_cafe(config: IikoOrganizationConfig) -> int:
-    if not config.api_login or not config.iiko_organization_id:
+    if not config.get_effective_api_login() or not config.iiko_organization_id:
         return 0
 
     client = config.build_client()

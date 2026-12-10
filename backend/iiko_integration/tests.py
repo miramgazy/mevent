@@ -640,23 +640,39 @@ class IikoIntegrationModuleTests(APITestCase):
 
         mock_post.return_value = _FakeResp()
 
-        # 1) Сохраняем глобальные appId и clientSecret через /api/settings/
+        # 1) Сохраняем глобальные apiKey, appId и clientSecret через /api/settings/
         self.client.force_authenticate(user=self.superadmin)
         res_sys = self.client.put(
             '/api/settings/',
             {
+                'iiko_api_login': 'global-api-key-5555',
                 'iiko_app_id': '11111111-2222-3333-4444-555555555555',
                 'iiko_client_secret': 'super-global-client-secret-999',
             },
             format='json',
         )
         self.assertEqual(res_sys.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_sys.data['has_iiko_api_login'])
         self.assertTrue(res_sys.data['has_iiko_client_secret'])
+        self.assertNotIn('global-api-key-5555', str(res_sys.data))
         self.assertNotIn('super-global-client-secret-999', str(res_sys.data))
 
         sys_obj = SystemSettings.get_solo()
+        self.assertNotIn('global-api-key-5555', sys_obj.iiko_api_login_encrypted)
+        self.assertEqual(sys_obj.get_iiko_api_login(), 'global-api-key-5555')
         self.assertNotIn('super-global-client-secret-999', sys_obj.iiko_client_secret_encrypted)
         self.assertEqual(sys_obj.get_iiko_client_secret(), 'super-global-client-secret-999')
+
+        # Если у кафе не задан свой api_login — подхватывается глобальный iiko_api_login
+        self.config.api_login = ''
+        self.config.save(update_fields=['api_login'])
+        client_global = self.config.build_client()
+        client_global.get_access_token(force_refresh=True)
+        self.assertEqual(mock_post.call_args.kwargs['json']['apiKey'], 'global-api-key-5555')
+
+        # Возвращаем локальный api_login кафе и проверяем приоритет
+        self.config.api_login = 'test-api-login-secret-1234'
+        self.config.save(update_fields=['api_login'])
 
         # 2) Клиент организации автоматически подхватывает глобальные appId/clientSecret и бьёт в /api/v2/access_token
         client = self.config.build_client()

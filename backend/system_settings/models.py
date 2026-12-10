@@ -34,6 +34,11 @@ class SystemSettings(models.Model):
     default_from_email = models.CharField(max_length=255, blank=True, default='', verbose_name='Email отправителя (From)')
 
     # --- iikoCloud API v2 (глобальные реквизиты приложения) ---
+    iiko_api_login_encrypted = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Зашифрованный iiko API Login (apiKey)',
+    )
     iiko_app_id = models.CharField(
         max_length=64,
         blank=True,
@@ -88,6 +93,20 @@ class SystemSettings(models.Model):
     def masked_email_host_password(self) -> str:
         plain = self.get_email_host_password()
         return mask_secret(plain) if plain else ('••••••••' if self.email_host_password_encrypted else '')
+
+    def set_iiko_api_login(self, raw_api_key: str):
+        self.iiko_api_login_encrypted = encrypt_secret((raw_api_key or '').strip())
+
+    def get_iiko_api_login(self) -> str:
+        return decrypt_secret(self.iiko_api_login_encrypted)
+
+    @property
+    def has_iiko_api_login(self) -> bool:
+        return bool(self.iiko_api_login_encrypted)
+
+    def masked_iiko_api_login(self) -> str:
+        plain = self.get_iiko_api_login()
+        return mask_secret(plain) if plain else ('••••••••' if self.iiko_api_login_encrypted else '')
 
     def set_iiko_client_secret(self, raw_secret: str):
         self.iiko_client_secret_encrypted = encrypt_secret((raw_secret or '').strip())

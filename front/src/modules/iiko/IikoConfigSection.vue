@@ -30,16 +30,25 @@
 
       <div class="iiko-field">
         <label>
-          <span>API Key / apiLogin (ключ заведения из iikoWeb)</span>
+          <span>iiko API Login (<code>apiKey</code>)</span>
           <span v-if="meta.has_api_login" class="key-saved-badge">
             <i class="fas fa-check-circle"></i> сохранён ({{ meta.masked_api_login }})
+          </span>
+          <span v-else-if="meta.has_global_api_login" class="global-hint-inline">
+            используется глобальный apiKey
           </span>
         </label>
         <input
           type="password"
           :value="modelValue.api_login"
           @input="updateField('api_login', $event.target.value)"
-          :placeholder="meta.has_api_login ? 'Оставьте пустым, чтобы не менять ключ' : 'Вставьте apiKey / apiLogin из iikoWeb'"
+          :placeholder="
+            meta.has_api_login
+              ? 'Оставьте пустым, чтобы не менять ключ'
+              : meta.has_global_api_login
+              ? 'Оставьте пустым для глобального apiKey из Системных настроек'
+              : 'Вставьте iiko API Login (apiKey) из iikoWeb'
+          "
           autocomplete="new-password"
         />
       </div>
@@ -309,6 +318,7 @@ export default {
       masked_api_login: '',
       has_client_secret: false,
       masked_client_secret: '',
+      has_global_api_login: false,
       has_global_app_credentials: false,
       global_app_id: '',
       uses_v2_auth: false,
@@ -385,6 +395,7 @@ export default {
           masked_api_login: '',
           has_client_secret: false,
           masked_client_secret: '',
+          has_global_api_login: false,
           has_global_app_credentials: false,
           global_app_id: '',
           uses_v2_auth: false,
@@ -405,6 +416,7 @@ export default {
           masked_api_login: data.masked_api_login,
           has_client_secret: Boolean(data.has_client_secret),
           masked_client_secret: data.masked_client_secret || '',
+          has_global_api_login: Boolean(data.has_global_api_login),
           has_global_app_credentials: Boolean(data.has_global_app_credentials),
           global_app_id: data.global_app_id || '',
           uses_v2_auth: Boolean(data.uses_v2_auth),

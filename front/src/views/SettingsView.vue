@@ -378,16 +378,41 @@
           <div>
             <h2>iikoCloud API v2 (<code>/api/v2/access_token</code>)</h2>
             <p class="card-desc">
-              Укажите глобальные реквизиты приложения из портала разработчика iiko (<code>appId</code> и <code>clientSecret</code>).
-              Они будут автоматически использоваться всеми организациями при авторизации в iikoCloud v2, если для конкретного кафе не заданы свои.
+              Укажите глобальные реквизиты iikoCloud API v2 (<code>apiKey</code>, <code>appId</code> и <code>clientSecret</code>).
+              Они хранятся в зашифрованном виде и автоматически используются всеми организациями, если для конкретного кафе не заданы свои.
             </p>
           </div>
-          <span v-if="form.iiko_app_id && meta.has_iiko_client_secret" class="encrypted-badge">
+          <span v-if="meta.has_iiko_api_login && form.iiko_app_id && meta.has_iiko_client_secret" class="encrypted-badge">
             <i class="fas fa-check-circle"></i> API v2 готов
           </span>
         </div>
 
         <div class="form-grid">
+          <div class="field full">
+            <label>
+              <span>iiko API Login (<code>apiKey</code>)</span>
+              <span v-if="meta.has_iiko_api_login" class="encrypted-badge">
+                <i class="fas fa-lock"></i>
+                зашифрован ({{ meta.masked_iiko_api_login }})
+              </span>
+            </label>
+            <div class="secret-input-wrap">
+              <input
+                :type="showIikoApiKey ? 'text' : 'password'"
+                v-model="form.iiko_api_login"
+                :placeholder="
+                  meta.has_iiko_api_login
+                    ? 'Оставьте пустым, чтобы сохранить текущий apiKey'
+                    : 'Вставьте iiko API Login (apiKey) из iikoWeb'
+                "
+                autocomplete="new-password"
+              />
+              <button type="button" class="eye-btn" @click="showIikoApiKey = !showIikoApiKey">
+                <i :class="showIikoApiKey ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+              </button>
+            </div>
+          </div>
+
           <div class="field full">
             <label>iiko App ID (<code>appId</code>)</label>
             <input
@@ -457,6 +482,7 @@ const sendingTestEmail = ref(false)
 
 const showWabaToken = ref(false)
 const showEmailPass = ref(false)
+const showIikoApiKey = ref(false)
 const showIikoSecret = ref(false)
 
 const wabaMessage = ref('')
@@ -487,6 +513,7 @@ const form = ref({
   email_host_user: '',
   email_host_password: '',
   default_from_email: '',
+  iiko_api_login: '',
   iiko_app_id: '',
   iiko_client_secret: '',
 })
@@ -496,6 +523,8 @@ const meta = ref({
   masked_waba_access_token: '',
   has_email_host_password: false,
   masked_email_host_password: '',
+  has_iiko_api_login: false,
+  masked_iiko_api_login: '',
   has_iiko_client_secret: false,
   masked_iiko_client_secret: '',
   waba_last_synced_at: null,
@@ -537,6 +566,7 @@ const applyServerData = (data) => {
   form.value.email_host_user = data.email_host_user || ''
   form.value.email_host_password = ''
   form.value.default_from_email = data.default_from_email || ''
+  form.value.iiko_api_login = ''
   form.value.iiko_app_id = data.iiko_app_id || ''
   form.value.iiko_client_secret = ''
 
@@ -545,6 +575,8 @@ const applyServerData = (data) => {
     masked_waba_access_token: data.masked_waba_access_token || '',
     has_email_host_password: Boolean(data.has_email_host_password),
     masked_email_host_password: data.masked_email_host_password || '',
+    has_iiko_api_login: Boolean(data.has_iiko_api_login),
+    masked_iiko_api_login: data.masked_iiko_api_login || '',
     has_iiko_client_secret: Boolean(data.has_iiko_client_secret),
     masked_iiko_client_secret: data.masked_iiko_client_secret || '',
     waba_last_synced_at: data.waba_last_synced_at,

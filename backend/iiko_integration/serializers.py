@@ -9,6 +9,7 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
     client_secret = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_client_secret = serializers.BooleanField(read_only=True)
     masked_client_secret = serializers.SerializerMethodField()
+    has_global_api_login = serializers.SerializerMethodField()
     has_global_app_credentials = serializers.SerializerMethodField()
     global_app_id = serializers.SerializerMethodField()
     uses_v2_auth = serializers.BooleanField(read_only=True)
@@ -29,6 +30,7 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
             'client_secret',
             'has_client_secret',
             'masked_client_secret',
+            'has_global_api_login',
             'has_global_app_credentials',
             'global_app_id',
             'uses_v2_auth',
@@ -65,6 +67,7 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
             'masked_api_login',
             'has_client_secret',
             'masked_client_secret',
+            'has_global_api_login',
             'has_global_app_credentials',
             'global_app_id',
             'uses_v2_auth',
@@ -82,6 +85,10 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
 
     def get_masked_client_secret(self, obj):
         return obj.masked_client_secret()
+
+    def get_has_global_api_login(self, _obj):
+        from system_settings.models import SystemSettings
+        return SystemSettings.get_solo().has_iiko_api_login
 
     def get_has_global_app_credentials(self, _obj):
         from system_settings.models import SystemSettings
