@@ -64,6 +64,16 @@ class IikoOrganizationConfig(models.Model):
         default='',
         verbose_name='ID терминальной группы',
     )
+    terminal_group_ids = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Выбранные терминальные группы (UUID)',
+    )
+    terminal_groups_cache = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name='Кэш терминальных групп',
+    )
     restaurant_section_ids = models.JSONField(
         default=list,
         blank=True,
@@ -170,6 +180,14 @@ class IikoOrganizationConfig(models.Model):
 
     def get_effective_client_secret(self) -> str:
         return self.get_client_secret()
+
+    def get_effective_terminal_group_ids(self) -> list[str]:
+        ids = [str(x).strip() for x in (self.terminal_group_ids or []) if str(x).strip()]
+        if ids:
+            return ids
+        if self.terminal_group_id and self.terminal_group_id.strip():
+            return [self.terminal_group_id.strip()]
+        return []
 
     @property
     def uses_v2_auth(self) -> bool:

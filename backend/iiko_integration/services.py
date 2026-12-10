@@ -474,11 +474,13 @@ def sync_upcoming_reserves_for_cafe(
         if not section_ids:
             section_ids = [s.get('id') for s in (config.restaurant_sections_cache or []) if s.get('id')]
 
-        if not section_ids and config.terminal_group_id:
-            sections = client.get_available_restaurant_sections([config.terminal_group_id])
-            config.restaurant_sections_cache = sections
-            config.save(update_fields=['restaurant_sections_cache'])
-            section_ids = [s.get('id') for s in sections if s.get('id')]
+        if not section_ids:
+            tg_ids = config.get_effective_terminal_group_ids()
+            if tg_ids:
+                sections = client.get_available_restaurant_sections(tg_ids)
+                config.restaurant_sections_cache = sections
+                config.save(update_fields=['restaurant_sections_cache'])
+                section_ids = [s.get('id') for s in sections if s.get('id')]
 
         nomenclature_count = sync_nomenclature_for_cafe(config) if section_ids else 0
 

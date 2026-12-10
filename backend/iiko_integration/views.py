@@ -132,10 +132,15 @@ class IikoDiscoverView(APIView):
             tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
             sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
 
+            update_fields = ['last_error']
+            config.last_error = ''
+            if terminal_groups:
+                config.terminal_groups_cache = terminal_groups
+                update_fields.append('terminal_groups_cache')
             if sections:
                 config.restaurant_sections_cache = sections
-                config.last_error = ''
-                config.save(update_fields=['restaurant_sections_cache', 'last_error'])
+                update_fields.append('restaurant_sections_cache')
+            config.save(update_fields=update_fields)
 
             return Response({
                 'organizations': [
@@ -146,6 +151,61 @@ class IikoDiscoverView(APIView):
                 'restaurant_sections': sections,
             })
         except IikoApiError as exc:
+            logger.warning("iiko discover failed for cafe %s: %s", cafe_id, exc)
+            config.last_error = str(exc)
+            config.save(update_fields=['last_error'])
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class IikoRefreshSectionsView(APIView):
+    """
+    Загружает и кэширует доступные залы (секции) и столы из iikoCloud.
+    Доступно суперадмину и администратору своего заведения (без раскрытия ключей).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
+            return Response({'error': 'Нет прав на обновление залов из iiko.'}, status=status.HTTP_403_FORBIDDEN)
+
+        config = _get_or_create_config(cafe_id)
+        if not config.is_enabled:
+            return Response({'error': 'Интеграция iikoCloud выключена для этого заведения.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not config.get_api_login() or not config.iiko_organization_id:
+            return Response(
+                {'error': 'Не заполнены реквизиты iikoCloud (apiKey и organizationId). Обратитесь к суперадминистратору.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        client = config.build_client()
+        try:
+            tg_ids = config.get_effective_terminal_group_ids()
+            if not tg_ids:
+                terminal_groups = client.get_terminal_groups([config.iiko_organization_id])
+                config.terminal_groups_cache = terminal_groups
+                tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
+                if len(tg_ids) == 1:
+                    config.terminal_group_id = tg_ids[0]
+                    config.terminal_group_ids = [tg_ids[0]]
+
+            sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
+            config.restaurant_sections_cache = sections
+            config.last_error = ''
+            config.save(update_fields=[
+                'terminal_group_id',
+                'terminal_group_ids',
+                'terminal_groups_cache',
+                'restaurant_sections_cache',
+                'last_error',
+            ])
+            return Response({
+                'terminal_groups': config.terminal_groups_cache,
+                'restaurant_sections': sections,
+                'message': f'Загружено залов iiko: {len(sections)}.',
+            })
+        except IikoApiError as exc:
+            logger.warning("iiko refresh-sections failed for cafe %s: %s", cafe_id, exc)
             config.last_error = str(exc)
             config.save(update_fields=['last_error'])
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -181,6 +241,7 @@ class IikoRegisterWebhookView(APIView):
                 'config': serializer.data,
             })
         except IikoApiError as exc:
+            logger.warning("iiko register-webhook failed for cafe %s: %s", cafe_id, exc)
             config.last_error = str(exc)
             config.save(update_fields=['last_error'])
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

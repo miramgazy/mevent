@@ -193,6 +193,7 @@ const defaultIikoForm = () => ({
     iiko_organization_id: '',
     iiko_organization_name: '',
     terminal_group_id: '',
+    terminal_group_ids: [],
     restaurant_section_ids: [],
     import_mode: 'banquets_only',
     import_dishes: true,

@@ -130,14 +130,31 @@
         </select>
       </div>
 
-      <div v-if="discoveredTerminals.length" class="iiko-field">
-        <label>Терминальная группа</label>
-        <select :value="modelValue.terminal_group_id" @change="updateField('terminal_group_id', $event.target.value)">
-          <option value="">— Все / не выбрана —</option>
-          <option v-for="tg in discoveredTerminals" :key="tg.id" :value="tg.id">
-            {{ tg.name }}
-          </option>
-        </select>
+      <div v-if="availableTerminals.length" class="iiko-field">
+        <div class="field-label-row">
+          <label>Доступные терминалы / терминальные группы ({{ selectedTerminalIds.length }}/{{ availableTerminals.length }})</label>
+          <div class="select-all-links">
+            <button type="button" class="mini-link-btn" @click="selectAllTerminals">Выбрать все</button>
+            <span>·</span>
+            <button type="button" class="mini-link-btn" @click="clearAllTerminals">Снять</button>
+          </div>
+        </div>
+        <div class="sections-list">
+          <label v-for="tg in availableTerminals" :key="tg.id" class="checkbox-label section-item">
+            <input
+              type="checkbox"
+              :checked="selectedTerminalIds.includes(tg.id)"
+              @change="toggleTerminal(tg.id, $event.target.checked)"
+            />
+            <span class="item-main-label">
+              <strong>{{ tg.name || 'Терминал' }}</strong>
+              <small v-if="tg.address" class="item-sub-hint"> — {{ tg.address }}</small>
+            </span>
+          </label>
+        </div>
+        <small class="iiko-hint">
+          Если ничего не отмечено — используются все доступные терминалы организации.
+        </small>
       </div>
       <div v-else class="iiko-field">
         <label>ID терминальной группы (опционально)</label>
@@ -145,22 +162,37 @@
           type="text"
           :value="modelValue.terminal_group_id"
           @input="updateField('terminal_group_id', $event.target.value)"
-          placeholder="UUID терминальной группы"
+          placeholder="UUID терминальной группы (загрузится автоматически при проверке)"
         />
       </div>
 
-      <div v-if="availableSections.length" class="iiko-field">
-        <label>Залы для импорта (если ничего не отмечено — все залы)</label>
+      <div v-if="filteredSections.length" class="iiko-field">
+        <div class="field-label-row">
+          <label>Доступные залы для импорта ({{ (modelValue.restaurant_section_ids || []).length }}/{{ filteredSections.length }})</label>
+          <div class="select-all-links">
+            <button type="button" class="mini-link-btn" @click="selectAllSections">Выбрать все</button>
+            <span>·</span>
+            <button type="button" class="mini-link-btn" @click="clearAllSections">Снять</button>
+          </div>
+        </div>
         <div class="sections-list">
-          <label v-for="sec in availableSections" :key="sec.id" class="checkbox-label section-item">
+          <label v-for="sec in filteredSections" :key="sec.id" class="checkbox-label section-item">
             <input
               type="checkbox"
               :checked="(modelValue.restaurant_section_ids || []).includes(sec.id)"
               @change="toggleSection(sec.id, $event.target.checked)"
             />
-            <span>{{ sec.name }} ({{ (sec.tables || []).length }} ст.)</span>
+            <span class="item-main-label">
+              <strong>{{ sec.name }}</strong>
+              <small class="item-sub-hint">
+                ({{ (sec.tables || []).length }} ст.<template v-if="terminalNameById(sec.terminalGroupId)"> · {{ terminalNameById(sec.terminalGroupId) }}</template>)
+              </small>
+            </span>
           </label>
         </div>
+        <small class="iiko-hint">
+          Если ничего не отмечено — выгружаются все залы выбранных терминалов.
+        </small>
       </div>
 
       <div class="iiko-field">
@@ -300,7 +332,7 @@ export default {
       required: true,
     },
   },
-  emits: ['update:modelValue', 'config-saved'],
+  emits: ['update:modelValue', 'config-saved', 'sections-loaded'],
   setup(props, { emit }) {
     const meta = ref({
       has_api_login: false,
@@ -315,6 +347,7 @@ export default {
       last_sync_at: null,
       last_webhook_at: null,
       last_error: '',
+      terminal_groups_cache: [],
       restaurant_sections_cache: [],
     })
 
@@ -334,10 +367,35 @@ export default {
     const loadingEvents = ref(false)
     const events = ref([])
 
+    const availableTerminals = computed(() => {
+      if (discoveredTerminals.value.length) return discoveredTerminals.value
+      return meta.value.terminal_groups_cache || []
+    })
+
     const availableSections = computed(() => {
       if (discoveredSections.value.length) return discoveredSections.value
       return meta.value.restaurant_sections_cache || []
     })
+
+    const selectedTerminalIds = computed(() => {
+      const list = props.modelValue.terminal_group_ids || []
+      if (list.length) return list
+      return props.modelValue.terminal_group_id ? [props.modelValue.terminal_group_id] : []
+    })
+
+    const filteredSections = computed(() => {
+      const all = availableSections.value
+      const chosenTgs = selectedTerminalIds.value
+      if (!chosenTgs.length) return all
+      const matching = all.filter((sec) => !sec.terminalGroupId || chosenTgs.includes(sec.terminalGroupId))
+      return matching.length ? matching : all
+    })
+
+    const terminalNameById = (tgId) => {
+      if (!tgId) return ''
+      const found = availableTerminals.value.find((t) => t.id === tgId)
+      return found ? found.name : ''
+    }
 
     const usesV2Display = computed(() => {
       return Boolean(
@@ -362,6 +420,38 @@ export default {
       })
     }
 
+    const toggleTerminal = (tgId, checked) => {
+      const current = new Set(selectedTerminalIds.value)
+      if (checked) {
+        current.add(tgId)
+      } else {
+        current.delete(tgId)
+      }
+      const next = Array.from(current)
+      emit('update:modelValue', {
+        ...props.modelValue,
+        terminal_group_ids: next,
+        terminal_group_id: next[0] || '',
+      })
+    }
+
+    const selectAllTerminals = () => {
+      const next = availableTerminals.value.map((t) => t.id).filter(Boolean)
+      emit('update:modelValue', {
+        ...props.modelValue,
+        terminal_group_ids: next,
+        terminal_group_id: next[0] || '',
+      })
+    }
+
+    const clearAllTerminals = () => {
+      emit('update:modelValue', {
+        ...props.modelValue,
+        terminal_group_ids: [],
+        terminal_group_id: '',
+      })
+    }
+
     const toggleSection = (sectionId, checked) => {
       const current = new Set(props.modelValue.restaurant_section_ids || [])
       if (checked) {
@@ -370,6 +460,15 @@ export default {
         current.delete(sectionId)
       }
       updateField('restaurant_section_ids', Array.from(current))
+    }
+
+    const selectAllSections = () => {
+      const next = filteredSections.value.map((s) => s.id).filter(Boolean)
+      updateField('restaurant_section_ids', next)
+    }
+
+    const clearAllSections = () => {
+      updateField('restaurant_section_ids', [])
     }
 
     const loadConfig = async (cafeId) => {
@@ -395,6 +494,7 @@ export default {
           last_sync_at: null,
           last_webhook_at: null,
           last_error: '',
+          terminal_groups_cache: [],
           restaurant_sections_cache: [],
         }
         return
@@ -415,8 +515,12 @@ export default {
           last_sync_at: data.last_sync_at,
           last_webhook_at: data.last_webhook_at,
           last_error: data.last_error || '',
+          terminal_groups_cache: data.terminal_groups_cache || [],
           restaurant_sections_cache: data.restaurant_sections_cache || [],
         }
+        const savedTgIds = (data.terminal_group_ids && data.terminal_group_ids.length)
+          ? data.terminal_group_ids
+          : (data.terminal_group_id ? [data.terminal_group_id] : [])
         emit('update:modelValue', {
           is_enabled: Boolean(data.is_enabled),
           api_base_url: data.api_base_url || 'https://api-ru.iiko.services/api/1',
@@ -425,7 +529,8 @@ export default {
           client_secret: '',
           iiko_organization_id: data.iiko_organization_id || '',
           iiko_organization_name: data.iiko_organization_name || '',
-          terminal_group_id: data.terminal_group_id || '',
+          terminal_group_id: data.terminal_group_id || savedTgIds[0] || '',
+          terminal_group_ids: savedTgIds,
           restaurant_section_ids: data.restaurant_section_ids || [],
           import_mode: data.import_mode || 'banquets_only',
           import_dishes: data.import_dishes !== undefined ? data.import_dishes : true,
@@ -461,6 +566,9 @@ export default {
         discoveredOrgs.value = data.organizations || []
         discoveredTerminals.value = data.terminal_groups || []
         discoveredSections.value = data.restaurant_sections || []
+        meta.value.terminal_groups_cache = discoveredTerminals.value
+        meta.value.restaurant_sections_cache = discoveredSections.value
+        emit('sections-loaded', discoveredSections.value)
 
         if (!props.modelValue.iiko_organization_id && discoveredOrgs.value.length === 1) {
           onSelectOrganization(discoveredOrgs.value[0].id)
@@ -470,8 +578,8 @@ export default {
             updateField('iiko_organization_name', matchedOrg.name)
           }
         }
-        if (!props.modelValue.terminal_group_id && discoveredTerminals.value.length === 1) {
-          updateField('terminal_group_id', discoveredTerminals.value[0].id)
+        if (!selectedTerminalIds.value.length && discoveredTerminals.value.length === 1) {
+          selectAllTerminals()
         }
         statusMessage.value = `Подключение успешно: найдено организаций — ${discoveredOrgs.value.length}, терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.`
       } catch (err) {
@@ -565,7 +673,11 @@ export default {
       showClientSecret,
       discoveredOrgs,
       discoveredTerminals,
+      availableTerminals,
       availableSections,
+      selectedTerminalIds,
+      filteredSections,
+      terminalNameById,
       usesV2Display,
       discovering,
       registeringWebhook,
@@ -577,7 +689,12 @@ export default {
       events,
       updateField,
       onSelectOrganization,
+      toggleTerminal,
+      selectAllTerminals,
+      clearAllTerminals,
       toggleSection,
+      selectAllSections,
+      clearAllSections,
       handleDiscover,
       handleRegisterWebhook,
       handleSync,
@@ -754,6 +871,53 @@ export default {
   gap: 0.5rem;
   font-size: 0.88rem;
   color: var(--text-primary, #1e293b);
+  cursor: pointer;
+}
+
+.section-item input[type='checkbox'] {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent, #4f46e5);
+  flex-shrink: 0;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.select-all-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--text-muted, #64748b);
+}
+
+.mini-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-text, #2563eb);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mini-link-btn:hover {
+  text-decoration: underline;
+}
+
+.item-main-label {
+  line-height: 1.3;
+}
+
+.item-sub-hint {
+  color: var(--text-muted, #64748b);
+  font-weight: 400;
 }
 
 .iiko-action-row {

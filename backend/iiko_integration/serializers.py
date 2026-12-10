@@ -35,6 +35,8 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
             'iiko_organization_id',
             'iiko_organization_name',
             'terminal_group_id',
+            'terminal_group_ids',
+            'terminal_groups_cache',
             'restaurant_section_ids',
             'restaurant_sections_cache',
             'import_mode',
@@ -110,6 +112,16 @@ class IikoOrganizationConfigSerializer(serializers.ModelSerializer):
 
         if 'app_id' in validated_data and validated_data['app_id'] is not None:
             validated_data['app_id'] = validated_data['app_id'].strip()
+
+        if 'terminal_group_ids' in validated_data:
+            tg_ids = [str(x).strip() for x in (validated_data['terminal_group_ids'] or []) if str(x).strip()]
+            validated_data['terminal_group_ids'] = tg_ids
+            validated_data['terminal_group_id'] = tg_ids[0] if tg_ids else ''
+        elif 'terminal_group_id' in validated_data:
+            tg_single = (validated_data['terminal_group_id'] or '').strip()
+            validated_data['terminal_group_id'] = tg_single
+            if tg_single and not instance.terminal_group_ids:
+                validated_data['terminal_group_ids'] = [tg_single]
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)

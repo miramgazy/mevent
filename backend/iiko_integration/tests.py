@@ -1,6 +1,7 @@
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -105,6 +106,7 @@ def _sample_plain_reserve_webhook(reserve_id='res-table-only-1'):
 @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
 class IikoIntegrationModuleTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.cafe = Cafe.objects.create(name='Астана Холл', address='ул. Абая 10', phone_number='+77001112233')
         self.other_cafe = Cafe.objects.create(name='Алматы Зал', address='пр. Достык 5', phone_number='+77009998877')
 
@@ -695,6 +697,17 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(res_disc.status_code, status.HTTP_200_OK)
         self.assertEqual(len(res_disc.data['terminal_groups']), 1)
 
+        # Сохраняем множественный выбор терминалов и залов
+        res_multi = self.client.put(
+            f'/api/iiko/cafes/{self.cafe.id}/config/',
+            {'terminal_group_ids': ['tg-1', 'tg-2'], 'restaurant_section_ids': ['sec-1', 'sec-2']},
+            format='json',
+        )
+        self.assertEqual(res_multi.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_multi.data['terminal_group_ids'], ['tg-1', 'tg-2'])
+        self.assertEqual(res_multi.data['terminal_group_id'], 'tg-1')
+        self.assertEqual(len(res_multi.data['terminal_groups_cache']), 1)
+
         called_urls = [call.args[0] for call in mock_post.call_args_list]
         self.assertIn('https://api-ru.iiko.services/api/v2/access_token', called_urls)
         self.assertIn('https://api-ru.iiko.services/api/1/organizations', called_urls)
@@ -711,7 +724,7 @@ class IikoIntegrationModuleTests(APITestCase):
         orgs_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/1/organizations')][0]
         self.assertEqual(orgs_call.kwargs['json']['organizationIds'], ['org-uuid-111'])
 
-        # 4) Менеджер кафе по-прежнему НЕ получает секреты через /schedule/
+        # 4) Менеджер кафе по-прежнему НЕ получает секреты через /schedule/, но может обновить залы/столы через /refresh-sections/
         self.client.force_authenticate(user=self.manager)
         res_sched = self.client.get(f'/api/iiko/cafes/{self.cafe.id}/schedule/')
         self.assertEqual(res_sched.status_code, status.HTTP_200_OK)
@@ -719,3 +732,9 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertNotIn('client_secret', res_sched.data)
         self.assertNotIn('cafe-one-api-key-1111', str(res_sched.data))
         self.assertNotIn('cafe-one-secret-777', str(res_sched.data))
+
+        res_ref = self.client.post(f'/api/iiko/cafes/{self.cafe.id}/refresh-sections/')
+        self.assertEqual(res_ref.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_ref.data['restaurant_sections']), 1)
+        self.assertNotIn('cafe-one-api-key-1111', str(res_ref.data))
+        self.assertNotIn('cafe-one-secret-777', str(res_ref.data))

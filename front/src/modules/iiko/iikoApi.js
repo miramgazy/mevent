@@ -25,6 +25,11 @@ export const iikoApi = {
     return data
   },
 
+  async refreshSections(cafeId) {
+    const { data } = await axios.post(`/api/iiko/cafes/${cafeId}/refresh-sections/`)
+    return data
+  },
+
   async registerWebhook(cafeId, payload = {}) {
     const { data } = await axios.post(`/api/iiko/cafes/${cafeId}/register-webhook/`, payload)
     return data

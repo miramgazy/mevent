@@ -92,7 +92,6 @@ class LoginView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             logger.info(f"Login attempt from IP: {request.META.get('REMOTE_ADDR')}")
-            logger.info(f"Request Headers: {request.headers}")
             
             login_type = request.data.get('login_type', 'username')
             password = request.data.get('password')

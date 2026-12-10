@@ -82,13 +82,25 @@
           <div>
             <h2>Банкетные залы и привязка столов iiko</h2>
             <p class="card-desc">
-              В iiko банкет обычно бронируется на один стол. Создайте зал в Mevent, выберите цвет метки для календарей и привяжите нужный стол iiko.
+              Выберите доступный зал (секцию) и стол из iiko и присвойте им название зала в системе Mevent и цвет метки для календарей.
             </p>
           </div>
-          <button type="button" class="btn-primary" @click="openCreateHall">
-            <i class="fas fa-plus"></i>
-            <span>Добавить зал</span>
-          </button>
+          <div class="header-btn-group">
+            <button
+              v-if="schedule.is_enabled"
+              type="button"
+              class="btn-outline"
+              :disabled="refreshingSections"
+              @click="handleRefreshSections"
+            >
+              <i :class="refreshingSections ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
+              <span>{{ refreshingSections ? 'Загрузка...' : 'Загрузить залы и столы из iiko' }}</span>
+            </button>
+            <button type="button" class="btn-primary" @click="openCreateHall">
+              <i class="fas fa-plus"></i>
+              <span>Добавить зал</span>
+            </button>
+          </div>
         </div>
 
         <div v-if="hallMessage" class="alert-box success">
@@ -100,16 +112,14 @@
           <span>{{ hallError }}</span>
         </div>
 
-        <div v-if="schedule.is_enabled && !iikoTableOptions.length" class="hint-banner">
+        <div v-if="schedule.is_enabled && !iikoSections.length" class="hint-banner">
           <i class="fas fa-info-circle"></i>
           <span>
-            Список залов и столов из iiko ещё не загружен.
+            Список доступных залов и столов из iiko ещё не загружен. Нажмите <strong>«Загрузить залы и столы из iiko»</strong> выше
             <template v-if="isSuperAdmin">
-              Откройте вкладку <strong>«Подключение iikoCloud (API)»</strong> и нажмите «Проверить и загрузить из iiko».
+              или выполните проверку подключения во вкладке <strong>«Подключение iikoCloud (API)»</strong>.
             </template>
-            <template v-else>
-              Попросите суперадминистратора загрузить список залов и столов из iikoCloud.
-            </template>
+            <template v-else>.</template>
           </span>
         </div>
 
@@ -163,6 +173,70 @@
                 </button>
                 <button type="button" class="btn-danger-outline sm" @click="confirmDeleteHall(hall)">
                   <i class="fas fa-trash"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Справочник доступных залов и столов из iiko с быстрой привязкой -->
+      <div v-if="schedule.is_enabled && iikoSections.length" class="settings-card">
+        <div class="card-header">
+          <div>
+            <h2>Доступные залы и столы из iiko</h2>
+            <p class="card-desc">
+              Нажмите «Привязать», чтобы сразу присвоить залу и столу из iiko название банкетного зала в Mevent.
+            </p>
+          </div>
+          <span class="mini-badge active">
+            Залов: {{ iikoSections.length }} · Столов: {{ iikoTableOptions.length }}
+          </span>
+        </div>
+
+        <div class="iiko-sections-catalog">
+          <div v-for="sec in iikoSections" :key="sec.sectionId" class="iiko-sec-block">
+            <div class="iiko-sec-title">
+              <i class="fas fa-layer-group"></i>
+              <strong>{{ sec.sectionName }}</strong>
+              <span class="sec-table-count">{{ sec.tables.length }} ст.</span>
+            </div>
+            <div v-if="!sec.tables.length" class="muted-text sm-pad">
+              В этой секции iiko столы не найдены.
+            </div>
+            <div v-else class="iiko-tables-chips">
+              <div
+                v-for="tbl in sec.tables"
+                :key="tbl.id"
+                :class="['iiko-table-row', { mapped: Boolean(findMappedHallByTableId(tbl.id)) }]"
+              >
+                <div class="iiko-table-info">
+                  <span class="tbl-name">{{ tbl.label }}</span>
+                  <span v-if="findMappedHallByTableId(tbl.id)" class="mapped-hall-tag">
+                    <span
+                      class="hall-dot sm-dot"
+                      :style="{ backgroundColor: findMappedHallByTableId(tbl.id).color }"
+                    ></span>
+                    {{ findMappedHallByTableId(tbl.id).name }}
+                  </span>
+                </div>
+                <button
+                  v-if="findMappedHallByTableId(tbl.id)"
+                  type="button"
+                  class="btn-outline sm"
+                  @click="openEditHall(findMappedHallByTableId(tbl.id))"
+                >
+                  <i class="fas fa-edit"></i>
+                  <span>Изменить</span>
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="btn-primary sm"
+                  @click="openCreateHallForIikoTable(sec, tbl)"
+                >
+                  <i class="fas fa-link"></i>
+                  <span>Привязать</span>
                 </button>
               </div>
             </div>
@@ -457,6 +531,7 @@
           :cafe-id="cafeId"
           v-model="iikoConfigForm"
           @config-saved="onConnectionUpdated"
+          @sections-loaded="onSectionsLoaded"
         />
       </div>
     </div>
@@ -472,8 +547,53 @@
         </div>
 
         <form @submit.prevent="saveHall" class="modal-form">
+          <div v-if="iikoSections.length" class="iiko-binding-panel">
+            <div class="binding-panel-title">
+              <i class="fas fa-link"></i>
+              <span>Привязка к залу и столу в iikoFront</span>
+            </div>
+
+            <div class="field">
+              <label>1. Доступный зал в iiko (секция)</label>
+              <select v-model="hallForm.iiko_section_id" @change="onSelectIikoSection">
+                <option value="">— Без привязки к iiko —</option>
+                <option
+                  v-for="sec in iikoSections"
+                  :key="sec.sectionId"
+                  :value="sec.sectionId"
+                >
+                  {{ sec.sectionName }} (столов: {{ sec.tables.length }})
+                </option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label>2. Доступный стол в iiko</label>
+              <select
+                v-model="hallForm.iiko_table_id"
+                :disabled="!hallForm.iiko_section_id"
+                @change="onSelectIikoTable"
+              >
+                <option value="">
+                  {{ hallForm.iiko_section_id ? '— Весь зал iiko (без привязки к конкретному столу) —' : '— Сначала выберите зал в iiko —' }}
+                </option>
+                <option
+                  v-for="tbl in tablesForSelectedSection"
+                  :key="tbl.id"
+                  :value="tbl.id"
+                  :disabled="isTableBoundToOtherHall(tbl.id)"
+                >
+                  {{ tbl.label }}{{ isTableBoundToOtherHall(tbl.id) ? ` [привязан: ${findMappedHallByTableId(tbl.id)?.name}]` : '' }}
+                </option>
+              </select>
+              <small class="field-hint">
+                Выбранной связке «зал iiko + стол iiko» ниже присваивается название зала в системе Mevent.
+              </small>
+            </div>
+          </div>
+
           <div class="field">
-            <label>Название зала *</label>
+            <label>{{ iikoSections.length ? '3. Название зала в системе (Mevent) *' : 'Название зала в системе *' }}</label>
             <input
               type="text"
               v-model.trim="hallForm.name"
@@ -516,29 +636,6 @@
               <span class="hall-dot" :style="{ backgroundColor: hallForm.color }"></span>
               <span>{{ hallForm.name || 'Предпросмотр метки зала' }}</span>
             </div>
-          </div>
-
-          <div v-if="iikoTableOptions.length" class="field">
-            <label>Привязка к столу в iikoFront</label>
-            <select v-model="hallForm.iiko_table_id" @change="onSelectIikoTable">
-              <option value="">— Без привязки к iiko —</option>
-              <optgroup
-                v-for="group in iikoGroupedTables"
-                :key="group.sectionId"
-                :label="group.sectionName"
-              >
-                <option
-                  v-for="tbl in group.tables"
-                  :key="tbl.id"
-                  :value="tbl.id"
-                >
-                  {{ tbl.label }}
-                </option>
-              </optgroup>
-            </select>
-            <small class="field-hint">
-              Все бронирования на этот стол из iiko будут автоматически попадать в зал «{{ hallForm.name || '...' }}».
-            </small>
           </div>
 
           <label class="switch-inline">
@@ -615,6 +712,7 @@ const defaultIikoConfig = () => ({
   iiko_organization_id: '',
   iiko_organization_name: '',
   terminal_group_id: '',
+  terminal_group_ids: [],
   restaurant_section_ids: [],
   import_mode: 'banquets_only',
   import_dishes: true,
@@ -645,6 +743,7 @@ const hallMessage = ref('')
 const hallError = ref('')
 const hallToDelete = ref(null)
 const deletingHall = ref(false)
+const refreshingSections = ref(false)
 
 const hallForm = ref({
   name: '',
@@ -695,38 +794,54 @@ const savingConnection = ref(false)
 const connectionMessage = ref('')
 const connectionError = ref('')
 
-// Flatten iiko tables from restaurant_sections_cache
-const iikoGroupedTables = computed(() => {
+// All iiko sections and their tables from restaurant_sections_cache
+const iikoSections = computed(() => {
   const sections = schedule.value.restaurant_sections_cache || []
-  return sections
-    .map((sec) => {
-      const secId = sec.id || ''
-      const secName = sec.name || 'Без названия зала'
-      const tables = (sec.tables || []).map((t) => {
-        const num = t.number !== undefined && t.number !== null ? `№${t.number}` : ''
-        const tName = t.name || (num ? `Стол ${num}` : 'Стол')
-        const seatPart = t.seatingCapacity ? ` (${t.seatingCapacity} мест)` : ''
-        return {
-          id: t.id,
-          sectionId: secId,
-          sectionName: secName,
-          rawName: tName,
-          fullLabel: `${secName} — ${tName}${num && !tName.includes(String(t.number)) ? ` (${num})` : ''}`,
-          label: `${tName}${num && !tName.includes(String(t.number)) ? ` (${num})` : ''}${seatPart}`,
-        }
-      })
+  return sections.map((sec) => {
+    const secId = sec.id || ''
+    const secName = sec.name || 'Без названия зала'
+    const tables = (sec.tables || []).map((t) => {
+      const num = t.number !== undefined && t.number !== null ? `№${t.number}` : ''
+      const tName = t.name || (num ? `Стол ${num}` : 'Стол')
+      const seatPart = t.seatingCapacity ? ` (${t.seatingCapacity} мест)` : ''
       return {
+        id: t.id,
         sectionId: secId,
         sectionName: secName,
-        tables,
+        rawName: tName,
+        seatingCapacity: t.seatingCapacity || null,
+        fullLabel: `${secName} — ${tName}${num && !tName.includes(String(t.number)) ? ` (${num})` : ''}`,
+        label: `${tName}${num && !tName.includes(String(t.number)) ? ` (${num})` : ''}${seatPart}`,
       }
     })
-    .filter((g) => g.tables.length > 0)
+    return {
+      sectionId: secId,
+      sectionName: secName,
+      tables,
+    }
+  })
 })
 
 const iikoTableOptions = computed(() =>
-  iikoGroupedTables.value.flatMap((g) => g.tables)
+  iikoSections.value.flatMap((g) => g.tables)
 )
+
+const tablesForSelectedSection = computed(() => {
+  if (!hallForm.value.iiko_section_id) return []
+  const sec = iikoSections.value.find((s) => s.sectionId === hallForm.value.iiko_section_id)
+  return sec ? sec.tables : []
+})
+
+const findMappedHallByTableId = (tableId) => {
+  if (!tableId) return null
+  return halls.value.find((h) => h.iiko_table_id === tableId) || null
+}
+
+const isTableBoundToOtherHall = (tableId) => {
+  const mapped = findMappedHallByTableId(tableId)
+  if (!mapped) return false
+  return !editingHall.value || mapped.id !== editingHall.value.id
+}
 
 const previewPillStyle = computed(() => ({
   borderColor: hallForm.value.color || '#4f46e5',
@@ -846,11 +961,59 @@ const closeHallModal = () => {
   hallModalError.value = ''
 }
 
+const openCreateHallForIikoTable = (sec, tbl) => {
+  editingHall.value = null
+  hallModalError.value = ''
+  const nextColor = COLOR_PRESETS[halls.value.length % COLOR_PRESETS.length]
+  hallForm.value = {
+    name: sec.sectionName || tbl.rawName || '',
+    capacity: tbl.seatingCapacity || null,
+    color: nextColor,
+    is_active: true,
+    iiko_section_id: sec.sectionId,
+    iiko_table_id: tbl.id,
+    iiko_table_label: tbl.fullLabel,
+  }
+  showHallModal.value = true
+}
+
+const onSelectIikoSection = () => {
+  const secId = hallForm.value.iiko_section_id
+  if (!secId) {
+    hallForm.value.iiko_table_id = ''
+    hallForm.value.iiko_table_label = ''
+    return
+  }
+  const sec = iikoSections.value.find((s) => s.sectionId === secId)
+  if (!sec) return
+
+  // Если в секции ровно один свободный стол — автоматически выбираем его (сценарий 1 стол = 1 зал)
+  const freeTables = sec.tables.filter((t) => !isTableBoundToOtherHall(t.id))
+  if (sec.tables.length === 1 && freeTables.length === 1) {
+    const tbl = freeTables[0]
+    hallForm.value.iiko_table_id = tbl.id
+    hallForm.value.iiko_table_label = tbl.fullLabel
+    if (!hallForm.value.capacity && tbl.seatingCapacity) {
+      hallForm.value.capacity = tbl.seatingCapacity
+    }
+  } else {
+    // Сбрасываем стол, если он не принадлежит выбранной секции
+    const stillValid = sec.tables.some((t) => t.id === hallForm.value.iiko_table_id)
+    if (!stillValid) {
+      hallForm.value.iiko_table_id = ''
+      hallForm.value.iiko_table_label = sec.sectionName
+    }
+  }
+  if (!hallForm.value.name) {
+    hallForm.value.name = sec.sectionName
+  }
+}
+
 const onSelectIikoTable = () => {
   const tableId = hallForm.value.iiko_table_id
+  const sec = iikoSections.value.find((s) => s.sectionId === hallForm.value.iiko_section_id)
   if (!tableId) {
-    hallForm.value.iiko_section_id = ''
-    hallForm.value.iiko_table_label = ''
+    hallForm.value.iiko_table_label = sec ? sec.sectionName : ''
     return
   }
   const found = iikoTableOptions.value.find((t) => t.id === tableId)
@@ -860,7 +1023,29 @@ const onSelectIikoTable = () => {
     if (!hallForm.value.name) {
       hallForm.value.name = found.sectionName || found.rawName
     }
+    if (!hallForm.value.capacity && found.seatingCapacity) {
+      hallForm.value.capacity = found.seatingCapacity
+    }
   }
+}
+
+const handleRefreshSections = async () => {
+  refreshingSections.value = true
+  hallMessage.value = ''
+  hallError.value = ''
+  try {
+    const res = await iikoApi.refreshSections(cafeId.value)
+    schedule.value.restaurant_sections_cache = res.restaurant_sections || []
+    hallMessage.value = res.message || `Загружено залов iiko: ${schedule.value.restaurant_sections_cache.length}.`
+  } catch (err) {
+    hallError.value = err.response?.data?.error || 'Не удалось загрузить залы и столы из iikoCloud'
+  } finally {
+    refreshingSections.value = false
+  }
+}
+
+const onSectionsLoaded = (sections) => {
+  schedule.value.restaurant_sections_cache = sections || []
 }
 
 const saveHall = async () => {
@@ -1885,5 +2070,123 @@ button:disabled {
   justify-content: flex-end;
   gap: 0.65rem;
   margin-top: 0.5rem;
+}
+
+.header-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.iiko-binding-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+}
+
+.binding-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+.iiko-sections-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.iiko-sec-block {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  overflow: hidden;
+}
+
+.iiko-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 0.92rem;
+}
+
+.iiko-sec-title i {
+  color: var(--accent-text);
+}
+
+.sec-table-count {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.sm-pad {
+  padding: 0.75rem 0.9rem;
+  font-size: 0.84rem;
+}
+
+.iiko-tables-chips {
+  display: flex;
+  flex-direction: column;
+}
+
+.iiko-table-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+
+.iiko-table-row:last-child {
+  border-bottom: none;
+}
+
+.iiko-table-row.mapped {
+  background: var(--bg-surface);
+}
+
+.iiko-table-info {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.tbl-name {
+  font-weight: 500;
+}
+
+.mapped-hall-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.16rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.sm-dot {
+  width: 9px;
+  height: 9px;
 }
 </style>
