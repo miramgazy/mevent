@@ -1,28 +1,56 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *default-logging
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - effective_cache_size=192MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=50
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mevent}
       POSTGRES_USER: ${POSTGRES_USER:-mevent}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: "0.50"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mevent} -d ${POSTGRES_DB:-mevent}"]
-      interval: 10s
+      interval: 15s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    logging: *default-logging
+    command: redis-server --appendonly yes --maxmemory 96mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.20"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 15s
       timeout: 5s
       retries: 5
 
@@ -31,15 +59,24 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *default-logging
+    command: >
+      gunicorn mevent.wsgi:application
+      --bind 0.0.0.0:8000
+      --workers 2
+      --threads 2
+      --max-requests 1000
+      --max-requests-jitter 100
+      --timeout 120
     environment:
       RUN_MIGRATIONS: "true"
       WAIT_FOR_DB: "true"
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY is required}
       DEBUG: ${DEBUG:-False}
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
-      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-mevent.kz,www.mevent.kz,localhost,127.0.0.1,backend}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://mevent.kz,https://www.mevent.kz}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-https://mevent.kz,https://www.mevent.kz}
       LANGUAGE_CODE: ${LANGUAGE_CODE:-ru-ru}
       TIME_ZONE: ${TIME_ZONE:-Asia/Almaty}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -73,26 +110,32 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 448M
+          cpus: "0.50"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health/ || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 20s
+      start_period: 25s
 
   celery:
     build:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: celery -A mevent worker --loglevel=info --concurrency=2
+    logging: *default-logging
+    command: celery -A mevent worker --loglevel=info --concurrency=1 --max-tasks-per-child=200 --without-gossip --without-mingle
     environment:
       RUN_MIGRATIONS: "false"
       WAIT_FOR_DB: "true"
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY is required}
       DEBUG: ${DEBUG:-False}
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-mevent.kz,www.mevent.kz,localhost,127.0.0.1,backend}
       LANGUAGE_CODE: ${LANGUAGE_CODE:-ru-ru}
       TIME_ZONE: ${TIME_ZONE:-Asia/Almaty}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -120,12 +163,17 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 320M
+          cpus: "0.30"
     healthcheck:
       test: ["CMD-SHELL", "celery -A mevent inspect ping -d celery@$$HOSTNAME --timeout=5 || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 20s
+      start_period: 25s
 
   frontend:
     build:
@@ -134,15 +182,19 @@ services:
       args:
         VITE_API_URL: ""
     restart: unless-stopped
-    environment:
-      - SERVICE_FQDN_FRONTEND_80
-    expose:
-      - "80"
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:${APP_PORT:-3095}:80"
     volumes:
       - static_data:/app/staticfiles:ro
     depends_on:
       backend:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.20"
 
 volumes:
   postgres_data:

@@ -1,10 +1,12 @@
-# Stage 1: Build Vue 3 + Vite SPA
+# Stage 1: Build Vue 3 + Vite SPA (memory-capped for low-RAM servers)
 FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+ENV NODE_OPTIONS="--max-old-space-size=768"
+
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm install --no-audit --no-fund
 
 COPY . .
 
