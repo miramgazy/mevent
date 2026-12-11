@@ -721,8 +721,8 @@ class IikoIntegrationModuleTests(APITestCase):
             'appId': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
             'clientSecret': 'cafe-one-secret-777',
         })
-        orgs_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/1/organizations')][0]
-        self.assertEqual(orgs_call.kwargs['json']['organizationIds'], ['org-uuid-111'])
+        tg_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/1/terminal_groups')][0]
+        self.assertEqual(tg_call.kwargs['json']['organizationIds'], ['org-uuid-111'])
 
         # 4) Менеджер кафе по-прежнему НЕ получает секреты через /schedule/, но может обновить залы/столы через /refresh-sections/
         self.client.force_authenticate(user=self.manager)

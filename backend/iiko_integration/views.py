@@ -121,7 +121,14 @@ class IikoDiscoverView(APIView):
             client_secret=client_secret,
         )
         try:
-            organizations = client.get_organizations([selected_org_id] if selected_org_id else None)
+            try:
+                organizations = client.get_organizations()
+            except IikoApiError:
+                if selected_org_id:
+                    organizations = client.get_organizations([selected_org_id])
+                else:
+                    raise
+
             org_ids = [o['id'] for o in organizations if o.get('id')]
             if selected_org_id:
                 target_org_ids = [selected_org_id]
@@ -134,12 +141,10 @@ class IikoDiscoverView(APIView):
 
             update_fields = ['last_error']
             config.last_error = ''
-            if terminal_groups:
-                config.terminal_groups_cache = terminal_groups
-                update_fields.append('terminal_groups_cache')
-            if sections:
-                config.restaurant_sections_cache = sections
-                update_fields.append('restaurant_sections_cache')
+            config.terminal_groups_cache = terminal_groups
+            update_fields.append('terminal_groups_cache')
+            config.restaurant_sections_cache = sections
+            update_fields.append('restaurant_sections_cache')
             config.save(update_fields=update_fields)
 
             return Response({
@@ -147,6 +152,7 @@ class IikoDiscoverView(APIView):
                     {'id': o.get('id'), 'name': o.get('name', ''), 'restaurantAddress': o.get('restaurantAddress', '')}
                     for o in organizations
                 ],
+                'selected_organization_id': target_org_ids[0] if target_org_ids else '',
                 'terminal_groups': terminal_groups,
                 'restaurant_sections': sections,
             })

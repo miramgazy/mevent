@@ -18,217 +18,252 @@
     </div>
 
     <div v-if="modelValue.is_enabled" class="iiko-fields">
-      <div class="iiko-field">
-        <label>iiko API Base URL</label>
-        <input
-          type="url"
-          :value="modelValue.api_base_url"
-          @input="updateField('api_base_url', $event.target.value)"
-          placeholder="https://api-ru.iiko.services/api/1"
-        />
-      </div>
-
-      <div class="iiko-field">
-        <label>
-          <span>iiko API Login (<code>apiKey</code>)</span>
-          <span v-if="meta.has_api_login" class="key-saved-badge">
-            <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_api_login }})
-          </span>
-        </label>
-        <div class="secret-input-wrap">
+      <div class="iiko-form-grid">
+        <div class="iiko-field">
+          <label>iiko API Base URL</label>
           <input
-            :type="showApiLogin ? 'text' : 'password'"
-            :value="modelValue.api_login"
-            @input="updateField('api_login', $event.target.value)"
-            :placeholder="meta.has_api_login ? 'Оставьте пустым, чтобы не менять apiKey' : 'Вставьте iiko API Login (apiKey) из iikoWeb'"
-            autocomplete="new-password"
+            type="url"
+            :value="modelValue.api_base_url"
+            @input="updateField('api_base_url', $event.target.value)"
+            placeholder="https://api-ru.iiko.services/api/1"
           />
-          <button type="button" class="eye-btn" @click="showApiLogin = !showApiLogin" tabindex="-1">
-            <i :class="showApiLogin ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
-          </button>
         </div>
-      </div>
 
-      <div class="iiko-field">
-        <label>
-          <span>iiko App ID (<code>appId</code>)</span>
-          <span v-if="meta.has_app_id" class="key-saved-badge">
-            <i class="fas fa-check-circle"></i> задан
-          </span>
-        </label>
-        <div class="secret-input-wrap">
+        <div class="iiko-field">
+          <label>
+            <span>iiko API Login (<code>apiKey</code>)</span>
+            <span v-if="meta.has_api_login" class="key-saved-badge">
+              <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_api_login }})
+            </span>
+          </label>
+          <div class="secret-input-wrap">
+            <input
+              :type="showApiLogin ? 'text' : 'password'"
+              :value="modelValue.api_login"
+              @input="updateField('api_login', $event.target.value)"
+              :placeholder="meta.has_api_login ? 'Оставьте пустым, чтобы не менять apiKey' : 'Вставьте iiko API Login (apiKey) из iikoWeb'"
+              autocomplete="new-password"
+            />
+            <button type="button" class="eye-btn" @click="showApiLogin = !showApiLogin" tabindex="-1">
+              <i :class="showApiLogin ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="iiko-field">
+          <label>
+            <span>iiko App ID (<code>appId</code>)</span>
+            <span v-if="meta.has_app_id" class="key-saved-badge">
+              <i class="fas fa-check-circle"></i> задан
+            </span>
+          </label>
+          <div class="secret-input-wrap">
+            <input
+              :type="showAppId ? 'text' : 'password'"
+              :value="modelValue.app_id"
+              @input="updateField('app_id', $event.target.value)"
+              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+              autocomplete="off"
+            />
+            <button type="button" class="eye-btn" @click="showAppId = !showAppId" tabindex="-1">
+              <i :class="showAppId ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="iiko-field">
+          <label>
+            <span>iiko Client Secret (<code>clientSecret</code>)</span>
+            <span v-if="meta.has_client_secret" class="key-saved-badge">
+              <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_client_secret }})
+            </span>
+          </label>
+          <div class="secret-input-wrap">
+            <input
+              :type="showClientSecret ? 'text' : 'password'"
+              :value="modelValue.client_secret"
+              @input="updateField('client_secret', $event.target.value)"
+              :placeholder="meta.has_client_secret ? 'Оставьте пустым, чтобы не менять clientSecret' : 'Вставьте clientSecret из портала разработчика iiko'"
+              autocomplete="new-password"
+            />
+            <button type="button" class="eye-btn" @click="showClientSecret = !showClientSecret" tabindex="-1">
+              <i :class="showClientSecret ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="iiko-field">
+          <label>iiko Organization ID (<code>organizationId</code>)</label>
           <input
-            :type="showAppId ? 'text' : 'password'"
-            :value="modelValue.app_id"
-            @input="updateField('app_id', $event.target.value)"
+            type="text"
+            :value="modelValue.iiko_organization_id"
+            @input="updateField('iiko_organization_id', $event.target.value)"
             placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-            autocomplete="off"
           />
-          <button type="button" class="eye-btn" @click="showAppId = !showAppId" tabindex="-1">
-            <i :class="showAppId ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
-          </button>
+          <small class="iiko-hint">
+            Если оставить пустым — список организаций загрузится при проверке подключения.
+          </small>
         </div>
-      </div>
 
-      <div class="iiko-field">
-        <label>
-          <span>iiko Client Secret (<code>clientSecret</code>)</span>
-          <span v-if="meta.has_client_secret" class="key-saved-badge">
-            <i class="fas fa-lock"></i> зашифрован ({{ meta.masked_client_secret }})
-          </span>
-        </label>
-        <div class="secret-input-wrap">
-          <input
-            :type="showClientSecret ? 'text' : 'password'"
-            :value="modelValue.client_secret"
-            @input="updateField('client_secret', $event.target.value)"
-            :placeholder="meta.has_client_secret ? 'Оставьте пустым, чтобы не менять clientSecret' : 'Вставьте clientSecret из портала разработчика iiko'"
-            autocomplete="new-password"
-          />
-          <button type="button" class="eye-btn" @click="showClientSecret = !showClientSecret" tabindex="-1">
-            <i :class="showClientSecret ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
-          </button>
-        </div>
-      </div>
-
-      <div class="iiko-field">
-        <label>iiko Organization ID (<code>organizationId</code>)</label>
-        <input
-          type="text"
-          :value="modelValue.iiko_organization_id"
-          @input="updateField('iiko_organization_id', $event.target.value)"
-          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-        />
-        <small class="iiko-hint">
-          Укажите UUID организации из iikoCloud. Если оставить пустым — список доступных организаций загрузится при проверке подключения.
-        </small>
-      </div>
-
-      <div v-if="cafeId" class="iiko-action-row">
-        <button
-          type="button"
-          class="iiko-btn secondary"
-          :disabled="discovering"
-          @click="handleDiscover"
-        >
-          <i :class="discovering ? 'fas fa-spinner fa-spin' : 'fas fa-plug'"></i>
-          {{ discovering ? 'Подключение...' : 'Проверить и загрузить из iiko' }}
-        </button>
-      </div>
-      <p v-else class="iiko-hint">
-        <i class="fas fa-info-circle"></i>
-        После создания кафе станут доступны проверка подключения, загрузка залов/столов, регистрация вебхука и синхронизация.
-      </p>
-
-      <div v-if="discoveredOrgs.length" class="iiko-field">
-        <label>Найденные организации в iikoCloud</label>
-        <select :value="modelValue.iiko_organization_id" @change="onSelectOrganization($event.target.value)">
-          <option value="">— Выберите организацию —</option>
-          <option v-for="org in discoveredOrgs" :key="org.id" :value="org.id">
-            {{ org.name }} ({{ org.id }})
-          </option>
-        </select>
-      </div>
-
-      <div v-if="availableTerminals.length" class="iiko-field">
-        <div class="field-label-row">
-          <label>Доступные терминалы / терминальные группы ({{ selectedTerminalIds.length }}/{{ availableTerminals.length }})</label>
-          <div class="select-all-links">
-            <button type="button" class="mini-link-btn" @click="selectAllTerminals">Выбрать все</button>
-            <span>·</span>
-            <button type="button" class="mini-link-btn" @click="clearAllTerminals">Снять</button>
-          </div>
-        </div>
-        <div class="sections-list">
-          <label v-for="tg in availableTerminals" :key="tg.id" class="checkbox-label section-item">
-            <input
-              type="checkbox"
-              :checked="selectedTerminalIds.includes(tg.id)"
-              @change="toggleTerminal(tg.id, $event.target.checked)"
-            />
-            <span class="item-main-label">
-              <strong>{{ tg.name || 'Терминал' }}</strong>
-              <small v-if="tg.address" class="item-sub-hint"> — {{ tg.address }}</small>
+        <div class="iiko-field">
+          <label>
+            <span>Найденные организации в iikoCloud</span>
+            <span v-if="loadingOrgResources" class="loading-inline-badge">
+              <i class="fas fa-spinner fa-spin"></i> загрузка терминалов...
             </span>
           </label>
-        </div>
-        <small class="iiko-hint">
-          Если ничего не отмечено — используются все доступные терминалы организации.
-        </small>
-      </div>
-      <div v-else class="iiko-field">
-        <label>ID терминальной группы (опционально)</label>
-        <input
-          type="text"
-          :value="modelValue.terminal_group_id"
-          @input="updateField('terminal_group_id', $event.target.value)"
-          placeholder="UUID терминальной группы (загрузится автоматически при проверке)"
-        />
-      </div>
-
-      <div v-if="filteredSections.length" class="iiko-field">
-        <div class="field-label-row">
-          <label>Доступные залы для импорта ({{ (modelValue.restaurant_section_ids || []).length }}/{{ filteredSections.length }})</label>
-          <div class="select-all-links">
-            <button type="button" class="mini-link-btn" @click="selectAllSections">Выбрать все</button>
-            <span>·</span>
-            <button type="button" class="mini-link-btn" @click="clearAllSections">Снять</button>
+          <select
+            v-if="discoveredOrgs.length"
+            :value="modelValue.iiko_organization_id"
+            :disabled="loadingOrgResources"
+            @change="onSelectOrganization($event.target.value)"
+          >
+            <option value="">— Выберите организацию —</option>
+            <option v-for="org in discoveredOrgs" :key="org.id" :value="org.id">
+              {{ org.name }} ({{ org.id }})
+            </option>
+          </select>
+          <div v-else class="iiko-action-inline">
+            <button
+              v-if="cafeId"
+              type="button"
+              class="iiko-btn secondary"
+              :disabled="discovering"
+              @click="handleDiscover"
+            >
+              <i :class="discovering ? 'fas fa-spinner fa-spin' : 'fas fa-plug'"></i>
+              {{ discovering ? 'Подключение...' : 'Проверить и загрузить из iiko' }}
+            </button>
+            <p v-else class="iiko-hint">
+              <i class="fas fa-info-circle"></i>
+              После создания кафе станет доступна загрузка организаций, терминалов и залов.
+            </p>
           </div>
         </div>
-        <div class="sections-list">
-          <label v-for="sec in filteredSections" :key="sec.id" class="checkbox-label section-item">
-            <input
-              type="checkbox"
-              :checked="(modelValue.restaurant_section_ids || []).includes(sec.id)"
-              @change="toggleSection(sec.id, $event.target.checked)"
-            />
-            <span class="item-main-label">
-              <strong>{{ sec.name }}</strong>
-              <small class="item-sub-hint">
-                ({{ (sec.tables || []).length }} ст.<template v-if="terminalNameById(sec.terminalGroupId)"> · {{ terminalNameById(sec.terminalGroupId) }}</template>)
-              </small>
-            </span>
-          </label>
+
+        <div v-if="cafeId && discoveredOrgs.length" class="iiko-field full-span">
+          <div class="iiko-action-row">
+            <button
+              type="button"
+              class="iiko-btn secondary"
+              :disabled="discovering || loadingOrgResources"
+              @click="handleDiscover"
+            >
+              <i :class="discovering ? 'fas fa-spinner fa-spin' : 'fas fa-plug'"></i>
+              {{ discovering ? 'Подключение...' : 'Обновить список из iiko' }}
+            </button>
+          </div>
         </div>
-        <small class="iiko-hint">
-          Если ничего не отмечено — выгружаются все залы выбранных терминалов.
-        </small>
-      </div>
 
-      <div class="iiko-field">
-        <label>Что импортировать из iikoFront</label>
-        <select :value="modelValue.import_mode" @change="updateField('import_mode', $event.target.value)">
-          <option value="banquets_only">Только банкеты (с предзаказом)</option>
-          <option value="reserves_only">Только резервы (без предзаказа)</option>
-          <option value="all">Все (резервы и банкеты)</option>
-        </select>
-      </div>
+        <div v-if="availableTerminals.length" class="iiko-field">
+          <div class="field-label-row">
+            <label>Доступные терминалы ({{ selectedTerminalIds.length }}/{{ availableTerminals.length }})</label>
+            <div class="select-all-links">
+              <button type="button" class="mini-link-btn" @click="selectAllTerminals">Выбрать все</button>
+              <span>·</span>
+              <button type="button" class="mini-link-btn" @click="clearAllTerminals">Снять</button>
+            </div>
+          </div>
+          <div class="sections-list">
+            <label v-for="tg in availableTerminals" :key="tg.id" class="checkbox-label section-item">
+              <input
+                type="checkbox"
+                :checked="selectedTerminalIds.includes(tg.id)"
+                @change="toggleTerminal(tg.id, $event.target.checked)"
+              />
+              <span class="item-main-label">
+                <strong>{{ tg.name || 'Терминал' }}</strong>
+                <small v-if="tg.address" class="item-sub-hint"> — {{ tg.address }}</small>
+              </span>
+            </label>
+          </div>
+          <small class="iiko-hint">
+            Если ничего не отмечено — используются все доступные терминалы организации.
+          </small>
+        </div>
+        <div v-else class="iiko-field">
+          <label>ID терминальной группы (опционально)</label>
+          <input
+            type="text"
+            :value="modelValue.terminal_group_id"
+            @input="updateField('terminal_group_id', $event.target.value)"
+            placeholder="UUID терминальной группы (загрузится при проверке)"
+          />
+        </div>
 
-      <div class="iiko-checkboxes">
-        <label class="checkbox-label">
-          <input
-            type="checkbox"
-            :checked="modelValue.import_dishes"
-            @change="updateField('import_dishes', $event.target.checked)"
-          />
-          <span>Импортировать состав блюд (предзаказ)</span>
-        </label>
-        <label class="checkbox-label">
-          <input
-            type="checkbox"
-            :checked="modelValue.import_prepayments"
-            @change="updateField('import_prepayments', $event.target.checked)"
-          />
-          <span>Импортировать предоплаты</span>
-        </label>
-        <label class="checkbox-label">
-          <input
-            type="checkbox"
-            :checked="modelValue.allow_edit_imported"
-            @change="updateField('allow_edit_imported', $event.target.checked)"
-          />
-          <span>Разрешить редактирование заявок из iiko в Mevent</span>
-        </label>
+        <div v-if="filteredSections.length" class="iiko-field">
+          <div class="field-label-row">
+            <label>Доступные залы для импорта ({{ (modelValue.restaurant_section_ids || []).length }}/{{ filteredSections.length }})</label>
+            <div class="select-all-links">
+              <button type="button" class="mini-link-btn" @click="selectAllSections">Выбрать все</button>
+              <span>·</span>
+              <button type="button" class="mini-link-btn" @click="clearAllSections">Снять</button>
+            </div>
+          </div>
+          <div class="sections-list">
+            <label v-for="sec in filteredSections" :key="sec.id" class="checkbox-label section-item">
+              <input
+                type="checkbox"
+                :checked="(modelValue.restaurant_section_ids || []).includes(sec.id)"
+                @change="toggleSection(sec.id, $event.target.checked)"
+              />
+              <span class="item-main-label">
+                <strong>{{ sec.name }}</strong>
+                <small class="item-sub-hint">
+                  ({{ (sec.tables || []).length }} ст.<template v-if="terminalNameById(sec.terminalGroupId)"> · {{ terminalNameById(sec.terminalGroupId) }}</template>)
+                </small>
+              </span>
+            </label>
+          </div>
+          <small class="iiko-hint">
+            Если ничего не отмечено — выгружаются все залы выбранных терминалов.
+          </small>
+        </div>
+        <div v-else class="iiko-field">
+          <label>Доступные залы для импорта</label>
+          <div class="empty-list-placeholder">
+            {{ loadingOrgResources ? 'Загрузка залов...' : 'Нажмите «Проверить и загрузить из iiko» или выберите организацию' }}
+          </div>
+        </div>
+
+        <div class="iiko-field">
+          <label>Что импортировать из iikoFront</label>
+          <select :value="modelValue.import_mode" @change="updateField('import_mode', $event.target.value)">
+            <option value="banquets_only">Только банкеты (с предзаказом)</option>
+            <option value="reserves_only">Только резервы (без предзаказа)</option>
+            <option value="all">Все (резервы и банкеты)</option>
+          </select>
+        </div>
+
+        <div class="iiko-field">
+          <label>Параметры импорта</label>
+          <div class="iiko-checkboxes">
+            <label class="checkbox-label">
+              <input
+                type="checkbox"
+                :checked="modelValue.import_dishes"
+                @change="updateField('import_dishes', $event.target.checked)"
+              />
+              <span>Импортировать состав блюд (предзаказ)</span>
+            </label>
+            <label class="checkbox-label">
+              <input
+                type="checkbox"
+                :checked="modelValue.import_prepayments"
+                @change="updateField('import_prepayments', $event.target.checked)"
+              />
+              <span>Импортировать предоплаты</span>
+            </label>
+            <label class="checkbox-label">
+              <input
+                type="checkbox"
+                :checked="modelValue.allow_edit_imported"
+                @change="updateField('allow_edit_imported', $event.target.checked)"
+              />
+              <span>Разрешить редактирование заявок из iiko в Mevent</span>
+            </label>
+          </div>
+        </div>
       </div>
 
       <!-- Блок вебхука и синхронизации (для уже сохранённого кафе) -->
@@ -359,6 +394,7 @@ export default {
     const discoveredTerminals = ref([])
     const discoveredSections = ref([])
     const discovering = ref(false)
+    const loadingOrgResources = ref(false)
     const registeringWebhook = ref(false)
     const syncing = ref(false)
     const statusMessage = ref('')
@@ -411,13 +447,60 @@ export default {
       })
     }
 
-    const onSelectOrganization = (orgId) => {
+    const onSelectOrganization = async (orgId) => {
       const org = discoveredOrgs.value.find((o) => o.id === orgId)
-      emit('update:modelValue', {
+      const nextModel = {
         ...props.modelValue,
         iiko_organization_id: orgId,
-        iiko_organization_name: org ? org.name : props.modelValue.iiko_organization_name,
-      })
+        iiko_organization_name: org ? org.name : '',
+        terminal_group_id: '',
+        terminal_group_ids: [],
+        restaurant_section_ids: [],
+      }
+      emit('update:modelValue', nextModel)
+
+      if (!orgId || !props.cafeId) {
+        discoveredTerminals.value = []
+        discoveredSections.value = []
+        meta.value.terminal_groups_cache = []
+        meta.value.restaurant_sections_cache = []
+        return
+      }
+
+      loadingOrgResources.value = true
+      statusMessage.value = ''
+      errorMessage.value = ''
+      try {
+        const data = await iikoApi.discover(props.cafeId, {
+          api_login: nextModel.api_login,
+          api_base_url: nextModel.api_base_url,
+          app_id: nextModel.app_id,
+          client_secret: nextModel.client_secret,
+          iiko_organization_id: orgId,
+        })
+        if (data.organizations?.length) {
+          discoveredOrgs.value = data.organizations
+        }
+        discoveredTerminals.value = data.terminal_groups || []
+        discoveredSections.value = data.restaurant_sections || []
+        meta.value.terminal_groups_cache = discoveredTerminals.value
+        meta.value.restaurant_sections_cache = discoveredSections.value
+        emit('sections-loaded', discoveredSections.value)
+
+        if (discoveredTerminals.value.length === 1) {
+          const singleTgId = discoveredTerminals.value[0].id
+          emit('update:modelValue', {
+            ...nextModel,
+            terminal_group_id: singleTgId,
+            terminal_group_ids: [singleTgId],
+          })
+        }
+        statusMessage.value = `Загружено для «${org?.name || orgId}»: терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.`
+      } catch (err) {
+        errorMessage.value = err.response?.data?.error || 'Не удалось загрузить терминалы и залы для выбранной организации'
+      } finally {
+        loadingOrgResources.value = false
+      }
     }
 
     const toggleTerminal = (tgId, checked) => {
@@ -571,15 +654,24 @@ export default {
         emit('sections-loaded', discoveredSections.value)
 
         if (!props.modelValue.iiko_organization_id && discoveredOrgs.value.length === 1) {
-          onSelectOrganization(discoveredOrgs.value[0].id)
-        } else if (props.modelValue.iiko_organization_id) {
-          const matchedOrg = discoveredOrgs.value.find((o) => o.id === props.modelValue.iiko_organization_id)
-          if (matchedOrg && matchedOrg.name) {
-            updateField('iiko_organization_name', matchedOrg.name)
+          const singleOrg = discoveredOrgs.value[0]
+          emit('update:modelValue', {
+            ...props.modelValue,
+            iiko_organization_id: singleOrg.id,
+            iiko_organization_name: singleOrg.name || '',
+            terminal_group_id: discoveredTerminals.value.length === 1 ? discoveredTerminals.value[0].id : props.modelValue.terminal_group_id,
+            terminal_group_ids: discoveredTerminals.value.length === 1 ? [discoveredTerminals.value[0].id] : (props.modelValue.terminal_group_ids || []),
+          })
+        } else {
+          if (props.modelValue.iiko_organization_id) {
+            const matchedOrg = discoveredOrgs.value.find((o) => o.id === props.modelValue.iiko_organization_id)
+            if (matchedOrg && matchedOrg.name) {
+              updateField('iiko_organization_name', matchedOrg.name)
+            }
           }
-        }
-        if (!selectedTerminalIds.value.length && discoveredTerminals.value.length === 1) {
-          selectAllTerminals()
+          if (!selectedTerminalIds.value.length && discoveredTerminals.value.length === 1) {
+            selectAllTerminals()
+          }
         }
         statusMessage.value = `Подключение успешно: найдено организаций — ${discoveredOrgs.value.length}, терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.`
       } catch (err) {
@@ -680,6 +772,7 @@ export default {
       terminalNameById,
       usesV2Display,
       discovering,
+      loadingOrgResources,
       registeringWebhook,
       syncing,
       statusMessage,
@@ -758,7 +851,48 @@ export default {
   border-top: 1px solid var(--border-color, #e2e8f0);
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 1rem;
+}
+
+.iiko-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 1.25rem;
+  align-items: start;
+}
+
+.iiko-field.full-span {
+  grid-column: 1 / -1;
+}
+
+.iiko-action-inline {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+}
+
+.loading-inline-badge {
+  font-size: 0.76rem;
+  color: var(--accent-text, #4f46e5);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.empty-list-placeholder {
+  padding: 0.75rem 0.85rem;
+  border: 1px dashed var(--border-color, #cbd5e1);
+  border-radius: 8px;
+  background: var(--bg-surface, #fff);
+  color: var(--text-muted, #64748b);
+  font-size: 0.84rem;
+}
+
+@media (max-width: 768px) {
+  .iiko-form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .iiko-field {
