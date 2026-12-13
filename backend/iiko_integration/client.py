@@ -159,16 +159,23 @@ class IikoCloudClient:
         """
         Получает список организаций с поддержкой банкетов/резервов.
         Сначала обращается к /api/1/reserve/available_organizations (модуль Banquets/Reserves),
-        при отсутствии прав или ошибке — откатывается на общий /api/1/organizations.
+        при ошибке или пустом списке — откатывается на общий /api/1/organizations.
         """
         payload: dict = {'returnAdditionalInfo': True}
         if organization_ids:
             payload['organizationIds'] = [oid for oid in organization_ids if oid]
 
+        reserve_succeeded = False
         try:
             data = self._post('/api/1/reserve/available_organizations', payload)
-            orgs = data.get('organizations', [])
-            if orgs or not organization_ids:
+            orgs = data.get('organizations', []) or []
+            reserve_succeeded = True
+            logger.info(
+                "iiko /api/1/reserve/available_organizations returned %d org(s) (keys=%s)",
+                len(orgs),
+                list(data.keys()),
+            )
+            if orgs:
                 return orgs
         except IikoApiError as exc:
             logger.info(
@@ -179,8 +186,20 @@ class IikoCloudClient:
         fallback_payload: dict = {'returnAdditionalInfo': True, 'includeDisabled': False}
         if organization_ids:
             fallback_payload['organizationIds'] = [oid for oid in organization_ids if oid]
-        data = self._post('/api/1/organizations', fallback_payload)
-        return data.get('organizations', [])
+        try:
+            data = self._post('/api/1/organizations', fallback_payload)
+            orgs = data.get('organizations', []) or []
+            logger.info(
+                "iiko /api/1/organizations returned %d org(s) (keys=%s)",
+                len(orgs),
+                list(data.keys()),
+            )
+            return orgs
+        except IikoApiError as exc:
+            if reserve_succeeded:
+                logger.info("Fallback /api/1/organizations also unavailable (%s); returning empty list", exc)
+                return []
+            raise
 
     @staticmethod
     def _parse_terminal_groups_response(data: dict) -> list[dict]:
@@ -192,8 +211,8 @@ class IikoCloudClient:
             if not tid or tid in seen_ids:
                 return
             seen_ids.add(tid)
-            name = item.get('name', '') or ''
-            if is_sleeping and name and '(офлайн)' not in name:
+            name = item.get('name', '') or f'Терминал {str(tid)[:8]}'
+            if is_sleeping and '(офлайн)' not in name:
                 name = f"{name} (офлайн)"
             groups.append({
                 'id': tid,
@@ -206,11 +225,15 @@ class IikoCloudClient:
             for entry in data.get(key, []) or []:
                 if not isinstance(entry, dict):
                     continue
+                org_id = entry.get('organizationId')
                 if isinstance(entry.get('items'), list):
-                    org_id = entry.get('organizationId')
                     for item in entry.get('items', []):
                         if isinstance(item, dict):
                             _append_item(item, fallback_org_id=org_id, is_sleeping=is_sleeping)
+                elif isinstance(entry.get('terminalGroupIds'), list):
+                    for tid in entry.get('terminalGroupIds', []):
+                        if isinstance(tid, str) and tid:
+                            _append_item({'id': tid}, fallback_org_id=org_id, is_sleeping=is_sleeping)
                 elif entry.get('id'):
                     _append_item(entry, is_sleeping=is_sleeping)
 
@@ -220,28 +243,51 @@ class IikoCloudClient:
         """
         Получает доступные терминальные группы для банкетов/резервов.
         Сначала вызывает /api/1/reserve/available_terminal_groups (права модуля Reserves),
-        при отказе — автоматически переключается на /api/1/terminal_groups.
+        при ошибке или пустом списке — автоматически пробует /api/1/terminal_groups.
         """
         if not organization_ids:
             return []
 
+        reserve_succeeded = False
         try:
             data = self._post(
                 '/api/1/reserve/available_terminal_groups',
                 {'organizationIds': organization_ids},
             )
-            return self._parse_terminal_groups_response(data)
+            groups = self._parse_terminal_groups_response(data)
+            reserve_succeeded = True
+            logger.info(
+                "iiko /api/1/reserve/available_terminal_groups returned %d group(s) for orgs=%s (keys=%s)",
+                len(groups),
+                organization_ids,
+                list(data.keys()),
+            )
+            if groups:
+                return groups
         except IikoApiError as exc:
             logger.info(
                 "Falling back from /api/1/reserve/available_terminal_groups to /api/1/terminal_groups: %s",
                 exc,
             )
 
-        data = self._post(
-            '/api/1/terminal_groups',
-            {'organizationIds': organization_ids, 'includeDisabled': False},
-        )
-        return self._parse_terminal_groups_response(data)
+        try:
+            data = self._post(
+                '/api/1/terminal_groups',
+                {'organizationIds': organization_ids, 'includeDisabled': False},
+            )
+            groups = self._parse_terminal_groups_response(data)
+            logger.info(
+                "iiko /api/1/terminal_groups returned %d group(s) for orgs=%s (keys=%s)",
+                len(groups),
+                organization_ids,
+                list(data.keys()),
+            )
+            return groups
+        except IikoApiError as exc:
+            if reserve_succeeded:
+                logger.info("Fallback /api/1/terminal_groups unavailable (%s); returning empty list", exc)
+                return []
+            raise
 
     def get_available_restaurant_sections(self, terminal_group_ids: list[str]) -> list[dict]:
         if not terminal_group_ids:
@@ -271,6 +317,12 @@ class IikoCloudClient:
                 'name': sec.get('name', ''),
                 'tables': tables,
             })
+        logger.info(
+            "iiko /api/1/reserve/available_restaurant_sections returned %d section(s) for terminal_groups=%s (keys=%s)",
+            len(sections),
+            terminal_group_ids,
+            list(data.keys()),
+        )
         return sections
 
     def get_sections_workload(self, section_ids: list[str], date_from: str, date_to: str) -> dict:

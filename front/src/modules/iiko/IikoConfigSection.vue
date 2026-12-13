@@ -155,6 +155,15 @@
           </div>
         </div>
 
+        <div v-if="discoverStatus || discoverError" class="iiko-field full-span">
+          <div v-if="discoverStatus" :class="['iiko-msg', discoverWarning ? 'warning' : 'success']">
+            {{ discoverStatus }}
+          </div>
+          <div v-if="discoverError" class="iiko-msg error">
+            {{ discoverError }}
+          </div>
+        </div>
+
         <div v-if="availableTerminals.length" class="iiko-field">
           <div class="field-label-row">
             <label>Доступные терминалы ({{ selectedTerminalIds.length }}/{{ availableTerminals.length }})</label>
@@ -397,6 +406,9 @@ export default {
     const loadingOrgResources = ref(false)
     const registeringWebhook = ref(false)
     const syncing = ref(false)
+    const discoverStatus = ref('')
+    const discoverWarning = ref(false)
+    const discoverError = ref('')
     const statusMessage = ref('')
     const errorMessage = ref('')
     const showEvents = ref(false)
@@ -468,6 +480,9 @@ export default {
       }
 
       loadingOrgResources.value = true
+      discoverStatus.value = ''
+      discoverWarning.value = false
+      discoverError.value = ''
       statusMessage.value = ''
       errorMessage.value = ''
       try {
@@ -485,6 +500,7 @@ export default {
         discoveredSections.value = data.restaurant_sections || []
         meta.value.terminal_groups_cache = discoveredTerminals.value
         meta.value.restaurant_sections_cache = discoveredSections.value
+        meta.value.last_error = ''
         emit('sections-loaded', discoveredSections.value)
 
         if (discoveredTerminals.value.length === 1) {
@@ -495,9 +511,13 @@ export default {
             terminal_group_ids: [singleTgId],
           })
         }
-        statusMessage.value = `Загружено для «${org?.name || orgId}»: терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.`
+        const emptyHint = (!discoveredTerminals.value.length || !discoveredSections.value.length)
+          ? ' Проверьте, что для этой организации в iikoCloud активирован модуль «Банкеты и резервы» и настроена схема залов.'
+          : ''
+        discoverWarning.value = Boolean(emptyHint)
+        discoverStatus.value = `Загружено для «${org?.name || orgId}»: терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.${emptyHint}`
       } catch (err) {
-        errorMessage.value = err.response?.data?.error || 'Не удалось загрузить терминалы и залы для выбранной организации'
+        discoverError.value = err.response?.data?.error || err.response?.data?.detail || err.message || 'Не удалось загрузить терминалы и залы для выбранной организации'
       } finally {
         loadingOrgResources.value = false
       }
@@ -555,6 +575,9 @@ export default {
     }
 
     const loadConfig = async (cafeId) => {
+      discoverStatus.value = ''
+      discoverWarning.value = false
+      discoverError.value = ''
       statusMessage.value = ''
       errorMessage.value = ''
       discoveredOrgs.value = []
@@ -636,6 +659,9 @@ export default {
     const handleDiscover = async () => {
       if (!props.cafeId) return
       discovering.value = true
+      discoverStatus.value = ''
+      discoverWarning.value = false
+      discoverError.value = ''
       statusMessage.value = ''
       errorMessage.value = ''
       try {
@@ -651,6 +677,7 @@ export default {
         discoveredSections.value = data.restaurant_sections || []
         meta.value.terminal_groups_cache = discoveredTerminals.value
         meta.value.restaurant_sections_cache = discoveredSections.value
+        meta.value.last_error = ''
         emit('sections-loaded', discoveredSections.value)
 
         if (!props.modelValue.iiko_organization_id && discoveredOrgs.value.length === 1) {
@@ -673,9 +700,13 @@ export default {
             selectAllTerminals()
           }
         }
-        statusMessage.value = `Подключение успешно: найдено организаций — ${discoveredOrgs.value.length}, терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.`
+        const emptyHint = (!discoveredOrgs.value.length || !discoveredTerminals.value.length || !discoveredSections.value.length)
+          ? ' Проверьте, что в iikoCloud для этого ApiLogin активирован модуль «Банкеты и резервы» и настроена схема залов.'
+          : ''
+        discoverWarning.value = Boolean(emptyHint)
+        discoverStatus.value = `Подключение успешно: найдено организаций — ${discoveredOrgs.value.length}, терминалов — ${discoveredTerminals.value.length}, залов — ${discoveredSections.value.length}.${emptyHint}`
       } catch (err) {
-        errorMessage.value = err.response?.data?.error || 'Ошибка подключения к iikoCloud'
+        discoverError.value = err.response?.data?.error || err.response?.data?.detail || err.message || 'Ошибка подключения к iikoCloud'
       } finally {
         discovering.value = false
       }
@@ -775,6 +806,9 @@ export default {
       loadingOrgResources,
       registeringWebhook,
       syncing,
+      discoverStatus,
+      discoverWarning,
+      discoverError,
       statusMessage,
       errorMessage,
       showEvents,
@@ -1154,6 +1188,11 @@ export default {
 .iiko-msg.success {
   background: var(--success-soft, #dcfce7);
   color: var(--success-text, #166534);
+}
+
+.iiko-msg.warning {
+  background: var(--warning-soft, #fef3c7);
+  color: var(--warning-text, #92400e);
 }
 
 .iiko-msg.error {

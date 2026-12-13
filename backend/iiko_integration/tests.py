@@ -785,3 +785,42 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(groups[0]['id'], 'tg-flat-1')
         self.assertEqual(groups[1]['id'], 'tg-sleep-2')
         self.assertIn('(офлайн)', groups[1]['name'])
+
+    @patch('iiko_integration.client.requests.post')
+    def test_empty_reserve_endpoints_fallback_and_sleep_ids_parsing(self, mock_post):
+        class _Resp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+                self.content = b'{"ok":true}'
+                self.text = str(payload)
+
+            def json(self):
+                return self._payload
+
+        def _fake_post(url, json=None, headers=None, timeout=20):
+            if url.endswith('/api/1/access_token'):
+                return _Resp(200, {'token': 'tok-empty-fb'})
+            if url.endswith('/api/1/reserve/available_organizations'):
+                return _Resp(200, {'organizations': []})
+            if url.endswith('/api/1/organizations'):
+                return _Resp(200, {'organizations': [{'id': 'org-fb-1', 'name': 'Fallback Org'}]})
+            if url.endswith('/api/1/reserve/available_terminal_groups'):
+                return _Resp(200, {
+                    'terminalGroups': [],
+                    'terminalGroupsInSleep': [
+                        {'organizationId': 'org-fb-1', 'terminalGroupIds': ['tg-sleep-uuid-1234']},
+                    ],
+                })
+            return _Resp(200, {})
+
+        mock_post.side_effect = _fake_post
+        client = self.config.build_client()
+        orgs = client.get_organizations()
+        self.assertEqual(len(orgs), 1)
+        self.assertEqual(orgs[0]['id'], 'org-fb-1')
+
+        groups = client.get_terminal_groups(['org-fb-1'])
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]['id'], 'tg-sleep-uuid-1234')
+        self.assertIn('(офлайн)', groups[0]['name'])

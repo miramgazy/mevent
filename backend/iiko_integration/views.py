@@ -120,6 +120,13 @@ class IikoDiscoverView(APIView):
             app_id=app_id,
             client_secret=client_secret,
         )
+        logger.info(
+            "iiko discover started for cafe=%s base_url=%s auth_v2=%s selected_org=%s",
+            cafe_id,
+            client.base_url,
+            client.use_v2_auth,
+            selected_org_id or '(auto)',
+        )
         try:
             try:
                 organizations = client.get_organizations()
@@ -138,6 +145,15 @@ class IikoDiscoverView(APIView):
             terminal_groups = client.get_terminal_groups(target_org_ids) if target_org_ids else []
             tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
             sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
+
+            logger.info(
+                "iiko discover completed for cafe=%s: orgs=%d target_orgs=%s terminal_groups=%d sections=%d",
+                cafe_id,
+                len(organizations),
+                target_org_ids,
+                len(terminal_groups),
+                len(sections),
+            )
 
             update_fields = ['last_error']
             config.last_error = ''
@@ -185,6 +201,7 @@ class IikoRefreshSectionsView(APIView):
             )
 
         client = config.build_client()
+        logger.info("iiko refresh-sections started for cafe=%s org=%s", cafe_id, config.iiko_organization_id)
         try:
             tg_ids = config.get_effective_terminal_group_ids()
             if not tg_ids:
@@ -196,6 +213,12 @@ class IikoRefreshSectionsView(APIView):
                     config.terminal_group_ids = [tg_ids[0]]
 
             sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
+            logger.info(
+                "iiko refresh-sections completed for cafe=%s: terminal_groups=%d sections=%d",
+                cafe_id,
+                len(tg_ids),
+                len(sections),
+            )
             config.restaurant_sections_cache = sections
             config.last_error = ''
             config.save(update_fields=[
