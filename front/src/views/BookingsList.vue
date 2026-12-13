@@ -1,245 +1,404 @@
 <template>
-    <div class="bookings-container">
-        <div class="page-header">
-            <!-- <h2 class="page-title">Заявки</h2> -->
-            <div class="header-actions">
-                <!-- Добавляем селектор кафе для суперадмина -->
-                <div v-if="isSuperAdmin" class="cafe-selector">
-                    <select v-model="selectedCafeId" class="cafe-select" @change="selectedHallId = null">
-                        <option :value="null">Все заведения</option>
-                        <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
-                            {{ cafe.name }}
-                        </option>
-                    </select>
-                </div>
-                <div v-if="availableHalls.length" class="cafe-selector">
-                    <select v-model="selectedHallId" class="cafe-select">
-                        <option :value="null">Все залы</option>
-                        <option v-for="hall in availableHalls" :key="hall.id" :value="hall.id">
-                            {{ hall.name }}
-                        </option>
-                    </select>
-                </div>
-                <IikoEditPolicyToggle
-                    v-if="(isAdmin || isSuperAdmin) && activeIikoCafe"
-                    :cafe-id="activeIikoCafe.id"
-                    :iiko-enabled="activeIikoCafe.iiko_enabled"
-                    :allow-edit="activeIikoCafe.iiko_allow_edit_imported"
-                    @updated="onIikoEditPolicyUpdated"
-                    @error="handleError"
-                />
-                <button class="create-button" @click="showForm = true">
-                    <i class="fas fa-plus"></i>
-                </button>
-            </div>
+  <div class="bookings-page">
+    <!-- Шапка страницы -->
+    <div class="page-header">
+      <div class="header-left">
+        <div class="title-row">
+          <h1 class="page-heading">Действующие заявки</h1>
+          <span class="count-pill">{{ visibleBookings.length }}</span>
         </div>
-        <!-- Модальное окно формы -->
-        <BookingForm
-            v-if="showForm"
-            :is-editing="isEditing"
-            :editing-booking="editingBooking"
-            :initial-date="new Date()"
-            :selected-time="'10:00'"
-            @close="closeForm"
-            @submit-success="onSubmitSuccess"
+        <p class="page-subtitle">Предстоящие банкеты, резервы и контроль предоплат</p>
+      </div>
+
+      <div class="header-right">
+        <select
+          v-if="isSuperAdmin"
+          v-model="selectedCafeId"
+          class="modern-select"
+          @change="selectedHallId = null"
+        >
+          <option :value="null">Все заведения</option>
+          <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
+            {{ cafe.name }}
+          </option>
+        </select>
+
+        <select v-if="availableHalls.length" v-model="selectedHallId" class="modern-select">
+          <option :value="null">Все залы</option>
+          <option v-for="hall in availableHalls" :key="hall.id" :value="hall.id">
+            {{ hall.name }}
+          </option>
+        </select>
+
+        <IikoEditPolicyToggle
+          v-if="(isAdmin || isSuperAdmin) && activeIikoCafe"
+          :cafe-id="activeIikoCafe.id"
+          :iiko-enabled="activeIikoCafe.iiko_enabled"
+          :allow-edit="activeIikoCafe.iiko_allow_edit_imported"
+          @updated="onIikoEditPolicyUpdated"
+          @error="handleError"
         />
 
-        <h2 class="page-title">Действующие заявки</h2>
+        <button
+          v-if="(isAdmin || isSuperAdmin) && activeIikoCafe"
+          type="button"
+          class="btn-outline accent"
+          @click="showManualSyncModal = true"
+          :title="`Ручная синхронизация из iikoCloud (${activeIikoCafe.name})`"
+        >
+          <i class="fas fa-sync-alt"></i>
+          <span>Синхронизировать с iiko</span>
+        </button>
 
-        <div v-if="loading" class="loading">Загрузка...</div>
-        <div v-if="error" class="error">{{ error }}</div>
-
-        <div class="bookings-grid" v-if="visibleBookings.length">
-            <div v-for="booking in visibleBookings" :key="booking.id" class="booking-card">
-                <div class="booking-header" @click="toggleBookingDetails(booking)">
-                    <div class="booking-title">
-                        <h3>
-                            {{ booking.event_name || 'Без названия' }}
-                            <span v-if="booking.source === 'iiko'" class="iiko-source-badge">
-                                <i v-if="booking.can_edit === false" class="fas fa-lock"></i>
-                                iiko
-                            </span>
-                        </h3>
-                        <span class="booking-date">{{ formatDate(booking.date) }}</span>
-                    </div>
-                    <span :class="['status-badge', booking.event_status]">
-                        {{ booking.event_status === 'confirmed' ? 'Подтверждено' : 'Ожидает' }}
-                    </span>
-                </div>
-
-                <div class="booking-main-info">
-                    <p><i class="fas fa-user"></i> {{ booking.client_name }}</p>
-                    <p><i class="fas fa-clock"></i> {{ formatTime(booking.time) }}</p>
-                    <p v-if="booking.hall_data" class="hall-pill-inline">
-                        <span class="hall-dot-sm" :style="{ backgroundColor: booking.hall_data.color }"></span>
-                        <span>{{ booking.hall_data.name }}</span>
-                    </p>
-                    <p v-else-if="booking.section_name || booking.hall_info">
-                        <i class="fas fa-door-open"></i> {{ booking.section_name || booking.hall_info }}
-                    </p>
-                    <p v-if="booking.table_info">
-                        <i class="fas fa-chair"></i> {{ booking.table_info }}
-                    </p>
-                    <PhoneActions :phone-number="booking.client_phone" @copied="showCopiedMessage" @error="handleError" />
-                </div>
-
-                <div v-if="booking.isExpanded" class="booking-details">
-                    <div class="details-section">
-                        <p>
-                            <strong>Название мероприятия:</strong>
-                            <span>{{ booking.event_name || 'Не указано' }}</span>
-                        </p>
-                        <p>
-                            <strong>Имя клиента:</strong>
-                            <span>{{ booking.client_name }}</span>
-                        </p>
-                        <p>
-                            <strong>Телефон:</strong>
-                            <span>{{ booking.client_phone }}</span>
-                        </p>
-                        <p>
-                            <strong>Email:</strong>
-                            <span>{{ booking.client_email || 'Не указан' }}</span>
-                        </p>
-                        <p>
-                            <strong>Дата:</strong>
-                            <span>{{ formatDate(booking.date) }}</span>
-                        </p>
-                        <p>
-                            <strong>Время:</strong>
-                            <span>{{ formatTime(booking.time) }}</span>
-                        </p>
-                        <p>
-                            <strong>Длительность:</strong>
-                            <span>{{ booking.duration_hours }} часов</span>
-                        </p>
-                        <p>
-                            <strong>Количество гостей:</strong>
-                            <span>{{ booking.number_of_people }} человек</span>
-                        </p>
-                        <p v-if="booking.hall_data || booking.section_name || booking.hall_info">
-                            <strong>Зал:</strong>
-                            <span>{{ booking.hall_data?.name || booking.section_name || booking.hall_info }}</span>
-                        </p>
-                        <p v-if="booking.table_info">
-                            <strong>Стол(ы):</strong>
-                            <span>{{ booking.table_info }}</span>
-                        </p>
-                        <p v-if="booking.external_number">
-                            <strong>№ в iiko:</strong>
-                            <span>{{ booking.external_number }}</span>
-                        </p>
-                        <p v-if="booking.iiko_status">
-                            <strong>Статус в iiko:</strong>
-                            <span>{{ booking.iiko_status }}</span>
-                        </p>
-                        <p v-if="booking.cancel_reason">
-                            <strong>Причина отмены:</strong>
-                            <span>{{ booking.cancel_reason }}</span>
-                        </p>
-                        <p>
-                            <strong>Комментарий:</strong>
-                            <span>{{ booking.client_comment || 'Нет комментария' }}</span>
-                        </p>
-                    </div>
-                    <BookingItemsBlock :items="booking.items" />
-                    <div class="price-section">
-                        <p>
-                            <strong>Цена за гостя:</strong>
-                            <span>{{ formatPrice(booking.price_per_visitor) }}</span>
-                        </p>
-                        <p>
-                            <strong>Предоплата:</strong>
-                            <span>{{ formatPrice(booking.prepayment) }}</span>
-                        </p>
-                        <p>
-                            <strong>Сумма без скидки:</strong>
-                            <span>{{ formatPrice(booking.total_price) }}</span>
-                        </p>
-                        <p>
-                            <strong>Тип скидки:</strong>
-                            <span>{{ booking.discount_type === 'percent' ? 'Скидка в %' : 'Фиксированная скидка' }}</span>
-                        </p>
-                        <p>
-                            <strong>Размер скидки:</strong>
-                            <span>{{ booking.discount }}</span>
-                        </p>
-                        <p>
-                            <strong>Сумма скидки:</strong>
-                            <span>{{ Number(booking.discount) === 0 ? 0 : formatPrice((booking.total_price || 0) - (booking.final_price || 0)) }}</span>
-                        </p>
-                        <p>
-                            <strong>Сумма со скидкой:</strong>
-                            <span>{{ formatPrice(booking.final_price) }}</span>
-                        </p>
-                        <p>
-                            <strong>Остаток суммы к оплате:</strong>
-                            <span>{{ formatPrice(booking.remaining_payment) }}</span>
-                        </p>
-                    </div>
-                </div>
-
-                <div class="booking-actions" @click.stop>
-                    <button class="action-button expand action-button-icon" @click="toggleBookingDetails(booking)">
-                        <i class="fas fa-chevron-down"></i>
-                    </button>
-                    <template v-if="isAdmin && booking.event_status !== 'cancelled' && booking.can_edit !== false">
-                        <button class="action-button edit action-button-icon" @click="editBooking(booking)">
-                            <i class="fas fa-edit"></i>
-                        </button>
-                        <button v-if="booking.event_status !== 'cancelled'" class="action-button cancel action-button-icon" @click="showCancelConfirmation(booking.id)">
-                            <i class="fas fa-ban"></i>
-                        </button>
-                    </template>
-                    <button v-if="booking.event_status === 'not_confirmed' && (isAdmin || isAssistant) && booking.event_status !== 'cancelled'" 
-                        class="action-button confirm action-button-icon"
-                        @click="showConfirmationForm(booking)">
-                        <i class="fas fa-check"></i>
-                    </button>
-                    <button v-if="(isAssistant || isAdmin) && booking.event_status !== 'cancelled' && booking.can_edit !== false" class="action-button prepayment action-button-icon" @click="openPrepaymentModal(booking)">
-                        <i class="fas fa-money-bill-wave"></i>
-                    </button>
-                </div>
-            </div>
-        </div>
-        <div v-else class="no-bookings">Заявок нет.</div>
-
-        <!-- Используем новый компонент для подтверждения и удаления -->
-        <BookingConfirmation
-            :confirmation-booking="confirmationBooking"
-            :show-delete-modal="showDeleteModal"
-            :booking-to-delete="bookingToDelete"
-            :user-role="userRole"
-            @close-confirmation="closeConfirmationForm"
-            @close-delete="cancelDelete"
-            @booking-confirmed="onBookingConfirmed"
-            @booking-deleted="onBookingDeleted"
-            @booking-updated="fetchBookings"
-            @error="handleError"
-        />
-
-        <!-- Заменяем старое модальное окно отмены на новый компонент -->
-        <BookingCancellation
-            :show="showCancelConfirmModal"
-            :booking-id="bookingToCancel"
-            @close="closeCancelConfirmation"
-            @booking-cancelled="onBookingCancelled"
-            @error="handleError"
-        />
-
-        <!-- Добавляем компонент уведомления -->
-        <Transition name="fade">
-            <div v-if="showSuccessMessage" class="success-message">
-                {{ successMessage }}
-            </div>
-        </Transition>
-        <PrepaymentModal
-            :show="showPrepaymentModal"
-            :booking="prepaymentBooking"
-            @close="closePrepaymentModal"
-            @success="onPrepaymentSuccess"
-        />
+        <button
+          v-if="isAdmin || isAssistant"
+          type="button"
+          class="btn-primary"
+          @click="openCreateForm"
+        >
+          <i class="fas fa-plus"></i>
+          <span>Новая заявка</span>
+        </button>
+      </div>
     </div>
+
+    <!-- Панель поиска и фильтра статуса -->
+    <div class="toolbar-card">
+      <div class="search-field">
+        <i class="fas fa-search"></i>
+        <input
+          v-model="searchQuery"
+          type="text"
+          placeholder="Поиск по клиенту, мероприятию, телефону, залу или столу..."
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="clear-search-btn"
+          @click="searchQuery = ''"
+          aria-label="Очистить поиск"
+        >
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <div class="status-pills">
+        <button
+          v-for="opt in statusFilterOptions"
+          :key="opt.value"
+          type="button"
+          :class="['pill-btn', { active: statusFilter === opt.value }]"
+          @click="statusFilter = opt.value"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Состояния загрузки / ошибки -->
+    <div v-if="loading" class="state-box">
+      <i class="fas fa-spinner fa-spin"></i>
+      <span>Загрузка заявок...</span>
+    </div>
+    <div v-if="error" class="state-box error">
+      <i class="fas fa-exclamation-triangle"></i>
+      <span>{{ error }}</span>
+    </div>
+
+    <!-- Сетка современных карточек -->
+    <div v-if="!loading && visibleBookings.length" class="bookings-grid">
+      <article
+        v-for="booking in visibleBookings"
+        :key="booking.id"
+        class="booking-card"
+        :style="{ '--card-accent': booking.hall_data?.color || 'var(--accent)' }"
+      >
+        <!-- Верхняя шапка карточки -->
+        <div class="card-top" @click="toggleBookingDetails(booking)">
+          <div class="card-title-block">
+            <div class="card-title-line">
+              <h3 class="card-title">{{ booking.event_name || 'Без названия' }}</h3>
+            </div>
+            <div class="card-badges-row">
+              <span v-if="booking.source === 'iiko'" class="source-pill">
+                <i v-if="booking.can_edit === false" class="fas fa-lock"></i>
+                iiko
+              </span>
+              <span v-if="booking.external_number" class="meta-tag">
+                № {{ booking.external_number }}
+              </span>
+              <span v-if="isSuperAdmin && booking.cafe?.name" class="meta-tag cafe-tag">
+                <i class="fas fa-store"></i>
+                {{ booking.cafe.name }}
+              </span>
+            </div>
+          </div>
+
+          <span :class="['status-pill', booking.event_status]">
+            <i
+              :class="
+                booking.event_status === 'confirmed'
+                  ? 'fas fa-check-circle'
+                  : 'fas fa-hourglass-half'
+              "
+            ></i>
+            <span>{{ booking.event_status === 'confirmed' ? 'Подтверждено' : 'Ожидает' }}</span>
+          </span>
+        </div>
+
+        <!-- Дата, время, гости, блюда -->
+        <div class="schedule-strip">
+          <span class="info-chip primary-chip">
+            <i class="fas fa-calendar-day"></i>
+            <strong>{{ formatDate(booking.date) }}</strong>
+          </span>
+          <span class="info-chip">
+            <i class="fas fa-clock"></i>
+            <span>{{ formatTime(booking.time) }} · {{ booking.duration_hours || 0 }} ч.</span>
+          </span>
+          <span class="info-chip">
+            <i class="fas fa-users"></i>
+            <span>{{ booking.number_of_people || 0 }} чел.</span>
+          </span>
+          <span v-if="booking.items && booking.items.length" class="info-chip accent-chip">
+            <i class="fas fa-utensils"></i>
+            <span>Блюд: {{ booking.items.length }}</span>
+          </span>
+        </div>
+
+        <!-- Контакт и зал/столы -->
+        <div class="card-meta-stack">
+          <div class="meta-row client-row">
+            <div class="client-name-wrap">
+              <i class="fas fa-user"></i>
+              <span class="client-name-text" :title="booking.client_name">{{ booking.client_name || 'Гость' }}</span>
+            </div>
+            <div class="phone-wrap" @click.stop>
+              <PhoneActions
+                v-if="booking.client_phone"
+                :phone-number="booking.client_phone"
+                @copied="showCopiedMessage"
+                @error="handleError"
+              />
+              <span v-else class="muted-value">Нет телефона</span>
+            </div>
+          </div>
+
+          <div
+            v-if="booking.hall_data || booking.section_name || booking.hall_info || booking.table_info"
+            class="venue-box"
+          >
+            <div v-if="booking.hall_data" class="venue-hall-pill">
+              <span class="hall-dot-sm" :style="{ backgroundColor: booking.hall_data.color }"></span>
+              <span>{{ booking.hall_data.name }}</span>
+            </div>
+            <div v-else-if="booking.section_name || booking.hall_info" class="venue-hall-text">
+              <i class="fas fa-door-open"></i>
+              <span>{{ booking.section_name || booking.hall_info }}</span>
+            </div>
+
+            <div v-if="booking.table_info" class="venue-tables-text">
+              <i class="fas fa-chair"></i>
+              <span>{{ booking.table_info }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Компактная финансовая сводка -->
+        <div class="finance-strip">
+          <div class="finance-cell">
+            <span class="finance-label">Итого</span>
+            <strong class="finance-value">{{ formatPrice(getFinalPrice(booking)) }}</strong>
+          </div>
+          <div class="finance-cell">
+            <span class="finance-label">Предоплата</span>
+            <strong class="finance-value success">{{ formatPrice(booking.prepayment) }}</strong>
+          </div>
+          <div class="finance-cell">
+            <span class="finance-label">Остаток</span>
+            <strong class="finance-value accent">{{ formatPrice(booking.remaining_payment) }}</strong>
+          </div>
+        </div>
+
+        <!-- Раскрываемые детали -->
+        <div v-if="booking.isExpanded" class="booking-details">
+          <div class="details-grid">
+            <div class="detail-item">
+              <span class="detail-label">Зал</span>
+              <span class="detail-value">{{ booking.hall_data?.name || booking.section_name || booking.hall_info || 'Не указан' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="detail-label">Стол(ы)</span>
+              <span class="detail-value">{{ booking.table_info || 'Не указаны' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="detail-label">Email</span>
+              <span class="detail-value">{{ booking.client_email || 'Не указан' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="detail-label">Автор / Источник</span>
+              <span class="detail-value">{{ booking.assistant_name || (booking.source === 'iiko' ? 'iikoCloud' : 'Не указан') }}</span>
+            </div>
+            <div v-if="booking.iiko_status" class="detail-item">
+              <span class="detail-label">Статус в iiko</span>
+              <span class="detail-value">{{ booking.iiko_status }}</span>
+            </div>
+            <div v-if="booking.guests_coming_time" class="detail-item">
+              <span class="detail-label">Приход гостей</span>
+              <span class="detail-value">{{ formatDateTime(booking.guests_coming_time) }}</span>
+            </div>
+            <div v-if="booking.cancel_reason" class="detail-item full-span">
+              <span class="detail-label">Причина отмены</span>
+              <span class="detail-value">{{ booking.cancel_reason }}</span>
+            </div>
+            <div class="detail-item full-span">
+              <span class="detail-label">Комментарий</span>
+              <span class="detail-value">{{ booking.client_comment || 'Нет комментария' }}</span>
+            </div>
+          </div>
+
+          <BookingItemsBlock :items="booking.items" />
+
+          <div class="price-breakdown">
+            <div class="price-row">
+              <span>Цена за гостя</span>
+              <strong>{{ formatPrice(booking.price_per_visitor) }}</strong>
+            </div>
+            <div class="price-row">
+              <span>Сумма без скидки</span>
+              <strong>{{ formatPrice(booking.total_price) }}</strong>
+            </div>
+            <div class="price-row">
+              <span>Скидка ({{ booking.discount_type === 'percent' ? '%' : 'фикс.' }})</span>
+              <strong>
+                {{
+                  booking.discount_type === 'percent'
+                    ? `${booking.discount || 0}%`
+                    : formatPrice(booking.discount)
+                }}
+              </strong>
+            </div>
+            <div class="price-row highlight">
+              <span>Остаток к оплате</span>
+              <strong>{{ formatPrice(booking.remaining_payment) }}</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Подвал карточки с действиями -->
+        <div class="card-footer" @click.stop>
+          <button
+            type="button"
+            class="expand-toggle-btn"
+            @click="toggleBookingDetails(booking)"
+          >
+            <i :class="['fas fa-chevron-down', { rotated: booking.isExpanded }]"></i>
+            <span>{{ booking.isExpanded ? 'Свернуть' : 'Подробнее' }}</span>
+          </button>
+
+          <div class="card-icon-actions">
+            <button
+              v-if="booking.event_status === 'not_confirmed' && (isAdmin || isAssistant)"
+              type="button"
+              class="icon-btn success"
+              title="Подтвердить"
+              @click="showConfirmationForm(booking)"
+            >
+              <i class="fas fa-check"></i>
+            </button>
+
+            <button
+              v-if="(isAssistant || isAdmin) && booking.can_edit !== false"
+              type="button"
+              class="icon-btn info"
+              title="Предоплата"
+              @click="openPrepaymentModal(booking)"
+            >
+              <i class="fas fa-money-bill-wave"></i>
+            </button>
+
+            <template v-if="isAdmin && booking.can_edit !== false">
+              <button
+                type="button"
+                class="icon-btn warning"
+                title="Редактировать"
+                @click="editBooking(booking)"
+              >
+                <i class="fas fa-edit"></i>
+              </button>
+              <button
+                type="button"
+                class="icon-btn danger"
+                title="Отменить"
+                @click="showCancelConfirmation(booking.id)"
+              >
+                <i class="fas fa-ban"></i>
+              </button>
+            </template>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <div v-else-if="!loading" class="state-box empty">
+      <i class="fas fa-calendar-check"></i>
+      <span>Действующих заявок по выбранным фильтрам нет.</span>
+    </div>
+
+    <!-- Модальные окна -->
+    <BookingForm
+      v-if="showForm"
+      :is-editing="isEditing"
+      :editing-booking="editingBooking"
+      :initial-date="new Date()"
+      :selected-time="'10:00'"
+      @close="closeForm"
+      @submit-success="onSubmitSuccess"
+    />
+
+    <BookingConfirmation
+      :confirmation-booking="confirmationBooking"
+      :show-delete-modal="showDeleteModal"
+      :booking-to-delete="bookingToDelete"
+      :user-role="userRole"
+      @close-confirmation="closeConfirmationForm"
+      @close-delete="cancelDelete"
+      @booking-confirmed="onBookingConfirmed"
+      @booking-deleted="onBookingDeleted"
+      @booking-updated="fetchBookings"
+      @error="handleError"
+    />
+
+    <BookingCancellation
+      :show="showCancelConfirmModal"
+      :booking-id="bookingToCancel"
+      @close="closeCancelConfirmation"
+      @booking-cancelled="onBookingCancelled"
+      @error="handleError"
+    />
+
+    <PrepaymentModal
+      :show="showPrepaymentModal"
+      :booking="prepaymentBooking"
+      @close="closePrepaymentModal"
+      @success="onPrepaymentSuccess"
+    />
+
+    <IikoManualSyncModal
+      :show="showManualSyncModal"
+      :cafe-id="activeIikoCafe ? activeIikoCafe.id : null"
+      :cafe-name="activeIikoCafe ? activeIikoCafe.name : ''"
+      @close="showManualSyncModal = false"
+      @synced="onManualSyncTriggered"
+    />
+
+    <Transition name="fade">
+      <div v-if="showSuccessMessage" class="toast-success">
+        <i class="fas fa-check-circle"></i>
+        <span>{{ successMessage }}</span>
+      </div>
+    </Transition>
+  </div>
 </template>
 
 <script>
@@ -250,1160 +409,1081 @@ import PhoneActions from '../components/PhoneActions.vue'
 import PrepaymentModal from '../components/PrepaymentModal.vue'
 import BookingItemsBlock from '../modules/iiko/BookingItemsBlock.vue'
 import IikoEditPolicyToggle from '../modules/iiko/IikoEditPolicyToggle.vue'
+import IikoManualSyncModal from '../modules/iiko/IikoManualSyncModal.vue'
 import axios from '../plugins/axios'
 import { useRouter } from 'vue-router'
 
 export default {
-    name: 'BookingsList',
-    components: {
-        BookingForm,
-        BookingConfirmation,
-        BookingCancellation,
-        PhoneActions,
-        PrepaymentModal,
-        BookingItemsBlock,
-        IikoEditPolicyToggle
-    },
-    setup() {
-        const router = useRouter()
-        return { router }
-    },
-    data() {
-        return {
-            bookings: [],
-            loading: false,
-            error: null,
-            showForm: false,
-            cafes: [],
-            isEditing: false,
-            editingBooking: null,
-            isAdmin: false,
-            isAssistant: false,
-            isSuperAdmin: false,
-            selectedCafeId: null,
-            selectedHallId: null,
-            confirmationBooking: null,
-            showDeleteModal: false,
-            bookingToDelete: null,
-            userRole: null,
-            showCancelConfirmModal: false,
-            bookingToCancel: null,
-            showSuccessMessage: false,
-            successMessage: '',
-            showPrepaymentModal: false,
-            prepaymentBooking: null,
-        }
-    },
-    async created() {
-        await this.fetchUserRole();
-        await this.fetchBookings()
-        await this.fetchCafes()
-    },
-    computed: {
-        activeIikoCafe() {
-            if (this.isSuperAdmin) {
-                if (this.selectedCafeId === null) return null;
-                const cafe = this.cafes.find(c => c.id === this.selectedCafeId);
-                return cafe && cafe.iiko_enabled ? cafe : null;
-            }
-            const ownCafe = this.cafes[0];
-            return ownCafe && ownCafe.iiko_enabled ? ownCafe : null;
-        },
-        availableHalls() {
-            let cafe = null;
-            if (this.isSuperAdmin) {
-                if (this.selectedCafeId !== null) {
-                    cafe = this.cafes.find(c => c.id === this.selectedCafeId);
-                } else if (this.cafes.length === 1) {
-                    cafe = this.cafes[0];
-                }
-            } else {
-                cafe = this.cafes[0];
-            }
-            if (!cafe || !Array.isArray(cafe.halls)) return [];
-            return cafe.halls.filter(h => h.is_active);
-        },
-        visibleBookings() {
-            const now = new Date();
-            now.setHours(0, 0, 0, 0);
-
-            return this.bookings
-                .filter(booking => {
-                    // Фильтрация по кафе для суперадмина
-                    if (this.isSuperAdmin && this.selectedCafeId !== null) {
-                        // Используем новую структуру данных кафе
-                        if (!booking.cafe || booking.cafe.id !== this.selectedCafeId) {
-                            return false;
-                        }
-                    }
-
-                    if (this.selectedHallId !== null && booking.hall !== this.selectedHallId) {
-                        return false;
-                    }
-
-                    // Не показываем отмененные брони
-                    if (booking.event_status === 'cancelled') {
-                        return false;
-                    }
-
-                    const bookingDate = new Date(booking.date);
-                    bookingDate.setHours(0, 0, 0, 0);
-                    return bookingDate >= now;
-                })
-                .sort((a, b) => {
-                    return new Date(a.date) - new Date(b.date);
-                });
-        }
-    },
-    methods: {
-        async fetchBookings() {
-            this.loading = true;
-            this.error = null;
-            try {
-                const token = localStorage.getItem('access');
-                if (!token) throw new Error('Не авторизован');
-
-                const response = await axios.get('/api/bookings/', {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                });
-                console.log('Структура данных бронирования:', response.data[0]); // Отладка структуры первой записи
-                this.bookings = response.data;
-            } catch (error) {
-                this.error = error.message;
-                console.error('Error fetching bookings:', error);
-            } finally {
-                this.loading = false;
-            }
-        },
-        async fetchCafes() {
-            try {
-                const response = await axios.get('/api/cafes/');
-                this.cafes = response.data;
-                console.log('Полученные кафе:', this.cafes);
-                // Не устанавливаем кафе по умолчанию, показываем все
-            } catch (error) {
-                console.error('Error fetching cafes:', error);
-            }
-        },
-        async fetchUserRole() {
-            try {
-                const token = localStorage.getItem('access')
-                const response = await axios.get('/api/user/', {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                })
-                this.isAdmin = response.data.role === 'admin'
-                this.isAssistant = response.data.role === 'assistant'
-                this.isSuperAdmin = response.data.is_superuser
-                this.userRole = response.data.role
-
-                // Если суперадмин, загружаем список кафе
-                if (this.isSuperAdmin) {
-                    await this.fetchCafes()
-                }
-            } catch (error) {
-                console.error('Error fetching user role:', error)
-                this.isAdmin = false
-                this.isAssistant = false
-                this.isSuperAdmin = false
-            }
-        },
-        toggleBookingDetails(booking) {
-            booking.isExpanded = !booking.isExpanded
-        },
-        editBooking(booking) {
-            this.isEditing = true
-            this.editingBooking = { ...booking }
-            this.showForm = true
-        },
-        closeForm() {
-            this.showForm = false
-            this.isEditing = false
-            this.editingBooking = null
-        },
-        async onSubmitSuccess(data) {
-            // Закрываем форму
-            this.closeForm()
-            
-            // Обновляем список заявок с сервера
-            await this.fetchBookings()
-            
-            // Показываем уведомление об успехе
-            this.successMessage = this.isEditing ? 'Заявка успешно обновлена' : 'Заявка успешно создана'
-            this.showSuccessMessage = true
-            
-            // Скрываем уведомление через 3 секунды
-            setTimeout(() => {
-                this.showSuccessMessage = false
-                this.successMessage = ''
-            }, 3000)
-        },
-        deleteBooking(bookingId) {
-            if (!this.isAdmin) return;
-            this.bookingToDelete = bookingId;
-            this.showDeleteModal = true;
-        },
-        showConfirmationForm(booking) {
-            if (!this.isAdmin && !this.isAssistant) {
-                this.error = "Только администратор или ассистент могут подтверждать заявки";
-                return;
-            }
-            if (booking.event_status === 'confirmed') {
-                this.error = "Заявка уже подтверждена";
-                return;
-            }
-            this.error = null;
-            this.confirmationBooking = booking;
-        },
-        closeConfirmationForm() {
-            this.confirmationBooking = null;
-        },
-        cancelDelete() {
-            this.showDeleteModal = false;
-            this.bookingToDelete = null;
-        },
-        onBookingConfirmed(bookingId) {
-            const booking = this.bookings.find(b => b.id === bookingId);
-            if (booking) {
-                booking.event_status = 'confirmed';
-            }
-        },
-        async onBookingDeleted(bookingId) {
-            const booking = this.bookings.find(b => b.id === bookingId);
-            if (booking) {
-                booking.event_status = 'cancelled';
-            }
-        },
-        handleError(message) {
-            this.error = message;
-        },
-        formatPrice(price) {
-            return `${price?.toLocaleString() || 0} ₸`
-        },
-        formatDate(date) {
-            if (!date) return 'Нет данных'
-            const [year, month, day] = date.split('-')
-            return `${day}-${month}-${year}`
-        },
-        formatTime(time) {
-            if (!time) return 'Нет данных'
-            return time.slice(0, 5)
-        },
-        showCancelConfirmation(bookingId) {
-            this.bookingToCancel = bookingId;
-            this.showCancelConfirmModal = true;
-        },
-        closeCancelConfirmation() {
-            this.showCancelConfirmModal = false;
-            this.bookingToCancel = null;
-        },
-        onBookingCancelled(data) {
-            const booking = this.bookings.find(b => b.id === data.id);
-            if (booking) {
-                booking.event_status = 'cancelled';
-                booking.client_comment = data.client_comment;
-                booking.modified_at = data.modified_at;
-            }
-            this.fetchBookings();
-        },
-        showCopiedMessage() {
-            this.successMessage = 'Номер телефона скопирован'
-            this.showSuccessMessage = true
-            setTimeout(() => {
-                this.showSuccessMessage = false
-                this.successMessage = ''
-            }, 3000)
-        },
-        openPrepaymentModal(booking) {
-            this.prepaymentBooking = booking;
-            this.showPrepaymentModal = true;
-        },
-        closePrepaymentModal() {
-            this.showPrepaymentModal = false;
-            this.prepaymentBooking = null;
-        },
-        async onPrepaymentSuccess() {
-            this.showPrepaymentModal = false;
-            this.prepaymentBooking = null;
-            await this.fetchBookings();
-        },
-        async onIikoEditPolicyUpdated(newValue) {
-            if (this.activeIikoCafe) {
-                this.activeIikoCafe.iiko_allow_edit_imported = newValue;
-            }
-            await this.fetchBookings();
-            this.successMessage = newValue
-                ? 'Редактирование заявок из iiko разрешено'
-                : 'Заявки из iiko переведены в режим только чтение';
-            this.showSuccessMessage = true;
-            setTimeout(() => {
-                this.showSuccessMessage = false;
-                this.successMessage = '';
-            }, 3000);
-        }
+  name: 'BookingsList',
+  components: {
+    BookingForm,
+    BookingConfirmation,
+    BookingCancellation,
+    PhoneActions,
+    PrepaymentModal,
+    BookingItemsBlock,
+    IikoEditPolicyToggle,
+    IikoManualSyncModal,
+  },
+  setup() {
+    const router = useRouter()
+    return { router }
+  },
+  data() {
+    return {
+      bookings: [],
+      loading: false,
+      error: null,
+      showForm: false,
+      cafes: [],
+      isEditing: false,
+      editingBooking: null,
+      isAdmin: false,
+      isAssistant: false,
+      isSuperAdmin: false,
+      selectedCafeId: null,
+      selectedHallId: null,
+      searchQuery: '',
+      statusFilter: 'all',
+      statusFilterOptions: [
+        { value: 'all', label: 'Все активные' },
+        { value: 'confirmed', label: 'Подтверждено' },
+        { value: 'not_confirmed', label: 'Ожидает' },
+      ],
+      confirmationBooking: null,
+      showDeleteModal: false,
+      bookingToDelete: null,
+      userRole: null,
+      showCancelConfirmModal: false,
+      bookingToCancel: null,
+      showSuccessMessage: false,
+      successMessage: '',
+      showPrepaymentModal: false,
+      prepaymentBooking: null,
+      showManualSyncModal: false,
     }
+  },
+  async created() {
+    await this.fetchUserRole()
+    await Promise.all([this.fetchBookings(), this.fetchCafes()])
+  },
+  computed: {
+    activeIikoCafe() {
+      if (this.isSuperAdmin) {
+        if (this.selectedCafeId !== null) {
+          const cafe = this.cafes.find((c) => c.id === this.selectedCafeId)
+          return cafe && cafe.iiko_enabled ? cafe : null
+        }
+        const enabledCafes = this.cafes.filter((c) => c.iiko_enabled)
+        return enabledCafes.length === 1 ? enabledCafes[0] : null
+      }
+      const ownCafe = this.cafes[0]
+      return ownCafe && ownCafe.iiko_enabled ? ownCafe : null
+    },
+    availableHalls() {
+      let cafe = null
+      if (this.isSuperAdmin) {
+        if (this.selectedCafeId !== null) {
+          cafe = this.cafes.find((c) => c.id === this.selectedCafeId)
+        } else if (this.cafes.length === 1) {
+          cafe = this.cafes[0]
+        }
+      } else {
+        cafe = this.cafes[0]
+      }
+      if (!cafe || !Array.isArray(cafe.halls)) return []
+      return cafe.halls.filter((h) => h.is_active)
+    },
+    visibleBookings() {
+      const now = new Date()
+      now.setHours(0, 0, 0, 0)
+      const q = this.searchQuery.trim().toLowerCase()
+
+      return this.bookings
+        .filter((booking) => {
+          if (this.isSuperAdmin && this.selectedCafeId !== null) {
+            if (!booking.cafe || booking.cafe.id !== this.selectedCafeId) {
+              return false
+            }
+          }
+
+          if (this.selectedHallId !== null && booking.hall !== this.selectedHallId) {
+            return false
+          }
+
+          if (booking.event_status === 'cancelled') {
+            return false
+          }
+
+          if (this.statusFilter !== 'all' && booking.event_status !== this.statusFilter) {
+            return false
+          }
+
+          const bookingDate = new Date(booking.date)
+          bookingDate.setHours(0, 0, 0, 0)
+          if (bookingDate < now) {
+            return false
+          }
+
+          if (q) {
+            const hay = [
+              booking.event_name,
+              booking.client_name,
+              booking.client_phone,
+              booking.client_email,
+              booking.hall_data?.name,
+              booking.section_name,
+              booking.hall_info,
+              booking.table_info,
+              booking.external_number,
+              booking.client_comment,
+              booking.cafe?.name,
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase()
+            if (!hay.includes(q)) return false
+          }
+
+          return true
+        })
+        .sort((a, b) => {
+          const da = `${a.date || ''} ${a.time || ''}`
+          const db = `${b.date || ''} ${b.time || ''}`
+          return da.localeCompare(db)
+        })
+    },
+  },
+  methods: {
+    notify(msg) {
+      this.successMessage = msg
+      this.showSuccessMessage = true
+      setTimeout(() => {
+        this.showSuccessMessage = false
+        this.successMessage = ''
+      }, 3000)
+    },
+    async fetchBookings() {
+      this.loading = true
+      this.error = null
+      try {
+        const token = localStorage.getItem('access')
+        if (!token) throw new Error('Не авторизован')
+        const response = await axios.get('/api/bookings/')
+        this.bookings = response.data
+      } catch (error) {
+        this.error = error.response?.data?.detail || error.message || 'Не удалось загрузить заявки'
+      } finally {
+        this.loading = false
+      }
+    },
+    async fetchCafes() {
+      try {
+        const response = await axios.get('/api/cafes/')
+        this.cafes = response.data
+      } catch (error) {
+        console.error('Error fetching cafes:', error)
+      }
+    },
+    async fetchUserRole() {
+      try {
+        const response = await axios.get('/api/user/')
+        this.isAdmin = response.data.role === 'admin'
+        this.isAssistant = response.data.role === 'assistant'
+        this.isSuperAdmin = response.data.is_superuser
+        this.userRole = response.data.role
+      } catch (error) {
+        console.error('Error fetching user role:', error)
+        this.isAdmin = false
+        this.isAssistant = false
+        this.isSuperAdmin = false
+      }
+    },
+    toggleBookingDetails(booking) {
+      booking.isExpanded = !booking.isExpanded
+    },
+    openCreateForm() {
+      this.isEditing = false
+      this.editingBooking = null
+      this.showForm = true
+    },
+    editBooking(booking) {
+      this.isEditing = true
+      this.editingBooking = { ...booking }
+      this.showForm = true
+    },
+    closeForm() {
+      this.showForm = false
+      this.isEditing = false
+      this.editingBooking = null
+    },
+    async onSubmitSuccess() {
+      const wasEditing = this.isEditing
+      this.closeForm()
+      await this.fetchBookings()
+      this.notify(wasEditing ? 'Заявка успешно обновлена' : 'Заявка успешно создана')
+    },
+    showConfirmationForm(booking) {
+      if (!this.isAdmin && !this.isAssistant) {
+        this.error = 'Только администратор или ассистент могут подтверждать заявки'
+        return
+      }
+      if (booking.event_status === 'confirmed') {
+        this.error = 'Заявка уже подтверждена'
+        return
+      }
+      this.error = null
+      this.confirmationBooking = booking
+    },
+    closeConfirmationForm() {
+      this.confirmationBooking = null
+    },
+    cancelDelete() {
+      this.showDeleteModal = false
+      this.bookingToDelete = null
+    },
+    onBookingConfirmed(bookingId) {
+      const booking = this.bookings.find((b) => b.id === bookingId)
+      if (booking) {
+        booking.event_status = 'confirmed'
+      }
+      this.notify('Заявка подтверждена')
+    },
+    onBookingDeleted(bookingId) {
+      const booking = this.bookings.find((b) => b.id === bookingId)
+      if (booking) {
+        booking.event_status = 'cancelled'
+      }
+    },
+    handleError(message) {
+      this.error = message
+    },
+    getFinalPrice(booking) {
+      if (Number(booking.discount || 0) === 0 && booking.total_price != null) {
+        return Number(booking.total_price) || 0
+      }
+      return Number(booking.final_price ?? booking.total_price_with_discount ?? booking.total_price) || 0
+    },
+    formatPrice(price) {
+      return `${Number(price || 0).toLocaleString()} ₸`
+    },
+    formatDate(date) {
+      if (!date) return '—'
+      const [year, month, day] = date.split('-')
+      return `${day}.${month}.${year}`
+    },
+    formatTime(time) {
+      if (!time) return '—'
+      return time.slice(0, 5)
+    },
+    formatDateTime(dt) {
+      if (!dt) return '—'
+      return new Date(dt).toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        year: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    },
+    showCancelConfirmation(bookingId) {
+      this.bookingToCancel = bookingId
+      this.showCancelConfirmModal = true
+    },
+    closeCancelConfirmation() {
+      this.showCancelConfirmModal = false
+      this.bookingToCancel = null
+    },
+    onBookingCancelled(data) {
+      const booking = this.bookings.find((b) => b.id === data.id)
+      if (booking) {
+        booking.event_status = 'cancelled'
+        booking.client_comment = data.client_comment
+        booking.modified_at = data.modified_at
+      }
+      this.fetchBookings()
+      this.notify('Заявка отменена')
+    },
+    showCopiedMessage() {
+      this.notify('Номер телефона скопирован')
+    },
+    openPrepaymentModal(booking) {
+      this.prepaymentBooking = booking
+      this.showPrepaymentModal = true
+    },
+    closePrepaymentModal() {
+      this.showPrepaymentModal = false
+      this.prepaymentBooking = null
+    },
+    async onPrepaymentSuccess() {
+      this.showPrepaymentModal = false
+      this.prepaymentBooking = null
+      await this.fetchBookings()
+      this.notify('Предоплата обновлена')
+    },
+    async onIikoEditPolicyUpdated(newValue) {
+      if (this.activeIikoCafe) {
+        this.activeIikoCafe.iiko_allow_edit_imported = newValue
+      }
+      await this.fetchBookings()
+      this.notify(
+        newValue
+          ? 'Редактирование заявок из iiko разрешено'
+          : 'Заявки из iiko переведены в режим только чтение'
+      )
+    },
+    onManualSyncTriggered(res) {
+      this.notify(res?.message || 'Синхронизация с iikoCloud запущена. Обновляем список...')
+      setTimeout(() => {
+        this.fetchBookings()
+      }, 3500)
+    },
+  },
 }
 </script>
 
 <style scoped>
-.bookings-container {
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px;
-    position: relative;
+.bookings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
 }
 
-.create-button {
-    position: fixed;
-    bottom: 30px;
-    right: 30px;
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    background-color: #4CAF50;
-    color: white;
-    border: none;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 24px;
-    transition: transform 0.2s;
+/* Шапка */
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
 }
 
-.create-button:hover {
-    transform: scale(1.1);
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
 }
 
-.modal-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: rgba(0, 0, 0, 0.5);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    z-index: 1000;
+.page-heading {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin: 0;
 }
 
-.modal-content {
-    background: white;
-    border-radius: 8px;
-    width: 90%;
-    max-width: 400px;
-    position: relative;
-    padding: 0;
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(79, 70, 229, 0.12));
+  color: var(--accent-text, var(--accent));
+  font-size: 0.8rem;
+  font-weight: 700;
 }
 
-.modal-header {
-    padding: 16px 20px;
-    border-bottom: 1px solid #eee;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+.page-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
 }
 
-.modal-header h3 {
-    margin: 0;
-    font-size: 1.25rem;
-    color: #2c3e50;
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
 }
 
-.close-button {
-    background: none;
-    border: none;
-    font-size: 24px;
-    cursor: pointer;
-    color: #666;
-    padding: 0;
-    line-height: 1;
+.modern-select {
+  padding: 0.55rem 0.85rem;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-strong, var(--border-color));
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.88rem;
 }
 
-.close-button:hover {
-    color: #333;
+.btn-primary,
+.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.56rem 0.95rem;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.18s ease;
 }
 
-.confirmation-content {
-    padding: 20px;
+.btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
 }
 
-.confirmation-content p {
-    margin: 0 0 20px;
-    text-align: center;
-    color: #2c3e50;
-    font-size: 1rem;
+.btn-primary:hover {
+  background: var(--accent-hover, var(--accent));
+  transform: translateY(-1px);
 }
 
-.warning-text {
-    color: #dc3545;
-    font-size: 0.9rem;
-    text-align: center;
-    margin-bottom: 20px;
+.btn-outline {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong, var(--border-color));
 }
 
-.confirmation-actions {
-    display: flex;
-    justify-content: center;
-    gap: 12px;
-    margin-top: 20px;
+.btn-outline:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
 }
 
-.modal-button {
-    padding: 8px 20px;
-    border: none;
-    border-radius: 4px;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 0.2s;
+.btn-outline.accent {
+  color: var(--accent-text, var(--accent));
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(79, 70, 229, 0.08));
 }
 
-.modal-button i {
-    margin-right: 8px;
+/* Тулбар поиска и фильтров */
+.toolbar-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.95rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 12px);
+  box-shadow: var(--shadow-sm);
 }
 
-.modal-button.confirm {
-    background-color: #dc3545;
-    color: white;
+.search-field {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.75rem;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text-muted);
 }
 
-.modal-button.confirm:hover {
-    background-color: #c82333;
+.search-field:focus-within {
+  border-color: var(--accent);
 }
 
-.modal-button.cancel {
-    background-color: #6c757d;
-    color: white;
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  outline: none;
 }
 
-.modal-button.cancel:hover {
-    background-color: #5a6268;
+.clear-search-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 4px;
 }
 
+.status-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.pill-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  padding: 0.42rem 0.78rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pill-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.pill-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Состояния */
+.state-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 2.25rem 1.25rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 12px);
+  color: var(--text-muted);
+  font-size: 0.94rem;
+}
+
+.state-box.error {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger-text);
+  padding: 0.9rem 1.1rem;
+  justify-content: flex-start;
+}
+
+/* Сетка карточек */
 .bookings-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 20px;
-    margin-top: 20px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 1.05rem;
+  align-items: start;
 }
 
 .booking-card {
-    background: white;
-    border-radius: 8px;
-    padding: 20px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    transition: all 0.2s ease;
-    cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-top: 3px solid var(--card-accent, var(--accent));
+  border-radius: var(--radius-md, 12px);
+  padding: 1.05rem 1.15rem;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
 .booking-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
-.booking-card .booking-actions {
-    cursor: default;
+/* Шапка карточки */
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  cursor: pointer;
+  min-width: 0;
 }
 
-.booking-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 15px;
-    cursor: pointer;
-    padding: 5px;
-    border-radius: 4px;
-    transition: background-color 0.2s;
+.card-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
 }
 
-.booking-header:hover {
-    background-color: #f5f5f5;
+.card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+  word-break: break-word;
 }
 
-.booking-title {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+.card-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
 }
 
-.booking-title h3 {
-    margin: 0;
-    font-size: 20px;
-    color: #333;
-    font-weight: bold;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+.source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(14, 165, 233, 0.15);
+  color: #0284c7;
 }
 
-.iiko-source-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: #e0f2fe;
-    color: #0369a1;
+.meta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.booking-date {
-    font-size: 16px;
-    color: #333;
-    font-weight: 600;
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.booking-id {
-    display: none;
+.status-pill.confirmed {
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
-.status-badge {
-    padding: 4px 8px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: bold;
+.status-pill.not_confirmed {
+  background: var(--warning-soft);
+  color: var(--warning-text);
 }
 
-.status-badge.confirmed {
-    background-color: #4CAF50;
-    color: white;
+/* Полоса даты / времени / гостей */
+.schedule-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
 }
 
-.status-badge.not_confirmed {
-    background-color: #FFC107;
-    color: black;
+.info-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.58rem;
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.2;
 }
 
-.booking-main-info {
-    margin-bottom: 15px;
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    padding: 10px 0;
+.info-chip i {
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 
-.booking-main-info p {
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: #475569;
-    font-size: 0.95rem;
+.info-chip.primary-chip {
+  color: var(--text-primary);
 }
 
-.booking-main-info p i {
-    width: 20px;
-    text-align: center;
-    color: #64748b;
-    font-size: 1rem;
+.info-chip.primary-chip i {
+  color: var(--accent);
 }
 
+.info-chip.accent-chip {
+  background: var(--accent-soft, rgba(79, 70, 229, 0.1));
+  border-color: transparent;
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+}
+
+.info-chip.accent-chip i {
+  color: var(--accent-text, var(--accent));
+}
+
+/* Блок клиента и зала/столов */
+.card-meta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.meta-row.client-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.65rem;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  min-width: 0;
+}
+
+.client-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1 1 140px;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.client-name-wrap i {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  flex-shrink: 0;
+}
+
+.client-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  color: var(--accent-text, var(--accent));
+  font-weight: 500;
+}
+
+.muted-value {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.venue-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 9px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  min-width: 0;
+}
+
+.venue-hall-pill,
+.venue-hall-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.venue-hall-text i {
+  color: var(--accent);
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+
+.hall-dot-sm {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.venue-tables-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.42rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.venue-tables-text i {
+  margin-top: 2px;
+  font-size: 0.74rem;
+  flex-shrink: 0;
+}
+
+/* Финансовая полоса */
+.finance-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.finance-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.48rem 0.55rem;
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  min-width: 0;
+}
+
+.finance-label {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.finance-value {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finance-value.success {
+  color: var(--success-text, var(--success));
+}
+
+.finance-value.accent {
+  color: var(--accent-text, var(--accent));
+}
+
+/* Раскрываемые детали */
 .booking-details {
-    padding: 16px;
-    background: #f8fafc;
-    border-radius: 8px;
-    margin-top: 15px;
-    border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 0.85rem;
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
 }
 
-.details-section,
-.price-section {
-    margin-bottom: 15px;
+.details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.85rem;
 }
 
-.details-section p,
-.price-section p {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px 0;
-    margin: 0;
-    border-bottom: 1px solid #e9ecef;
-    color: #475569;
+.detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
 }
 
-.details-section p:last-child,
-.price-section p:last-child {
-    border-bottom: none;
+.detail-item.full-span {
+  grid-column: 1 / -1;
 }
 
-.details-section p strong,
-.price-section p strong {
-    color: #2c3e50;
-    font-weight: 500;
-    min-width: 140px;
+.detail-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
-.price-section p:last-child {
-    color: #2196F3;
-    font-weight: 600;
+.detail-value {
+  font-size: 0.84rem;
+  color: var(--text-primary);
+  word-break: break-word;
+  line-height: 1.35;
 }
 
-.price-section p:last-child strong {
-    color: #2196F3;
+.price-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-color);
 }
 
-.booking-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 16px;
-    flex-wrap: wrap;
+.price-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
 }
 
-.booking-actions .action-button {
-    padding: 6px 12px;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    flex: 1;
-    min-width: 90px;
-    font-size: 0.85rem;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+.price-row strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
-.booking-actions .action-button:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.15);
+.price-row.highlight {
+  padding-top: 0.35rem;
+  border-top: 1px dashed var(--border-color);
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
 }
 
-.booking-actions .action-button:active {
-    transform: translateY(0);
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+.price-row.highlight strong {
+  color: var(--accent-text, var(--accent));
+  font-size: 0.9rem;
 }
 
-.booking-actions .action-button.expand {
-    background-color: #2196F3;
-    color: white;
+/* Подвал карточки */
+.card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-color);
 }
 
-.booking-actions .action-button.expand:hover {
-    background-color: #1976D2;
+.expand-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.72rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.booking-actions .action-button.edit {
-    background-color: #FFC107;
-    color: black;
+.expand-toggle-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
-.booking-actions .action-button.edit:hover {
-    background-color: #FFA000;
+.expand-toggle-btn i {
+  font-size: 0.72rem;
+  transition: transform 0.2s ease;
 }
 
-.booking-actions .action-button.confirm {
-    background-color: #4CAF50;
-    color: white;
+.expand-toggle-btn i.rotated {
+  transform: rotate(180deg);
 }
 
-.booking-actions .action-button.confirm:hover {
-    background-color: #388E3C;
+.card-icon-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
-.booking-actions .action-button.cancel {
-    background-color: #F44336;
-    color: white;
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.86rem;
+  transition: all 0.15s ease;
 }
 
-.booking-actions .action-button.cancel:hover {
-    background-color: #D32F2F;
+.icon-btn:hover {
+  transform: translateY(-1px);
 }
 
-.error {
-    color: #F44336;
-    padding: 10px;
-    margin: 10px 0;
-    border-radius: 4px;
-    background-color: #ffebee;
+.icon-btn.success {
+  color: var(--success-text, #16a34a);
+  background: var(--success-soft);
+  border-color: transparent;
 }
 
-.loading {
-    text-align: center;
-    padding: 20px;
-    color: #666;
+.icon-btn.info {
+  color: #0284c7;
+  background: rgba(14, 165, 233, 0.14);
+  border-color: transparent;
 }
 
-.no-bookings {
-    text-align: center;
-    padding: 40px;
-    color: #666;
-    background: #f5f5f5;
-    border-radius: 8px;
+.icon-btn.warning {
+  color: var(--warning-text, #b45309);
+  background: var(--warning-soft);
+  border-color: transparent;
 }
 
-.page-title {
-    color: #333;
-    margin-bottom: 30px;
-    font-size: 24px;
+.icon-btn.danger {
+  color: var(--danger-text, #dc2626);
+  background: var(--danger-soft);
+  border-color: transparent;
 }
 
-/* Стили для формы */
-.booking-form {
-    display: grid;
-    gap: 15px;
-}
-
-.booking-form label {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.booking-form input,
-.booking-form select,
-.booking-form textarea {
-    padding: 8px;
-    border: 1px solid #ddd;
-    border-radius: 4px;
-    font-size: 14px;
-}
-
-.booking-form input:focus,
-.booking-form select:focus,
-.booking-form textarea:focus {
-    border-color: #2196F3;
-    outline: none;
-}
-
-.confirmation-modal {
-    max-width: 400px;
-    text-align: center;
-}
-
-.confirmation-content {
-    padding: 20px 0;
-}
-
-.confirmation-step {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-}
-
-.confirmation-description {
-    font-size: 16px;
-    color: #333;
-    margin: 20px 0;
-}
-
-.confirmation-methods {
-    display: flex;
-    gap: 20px;
-    margin-bottom: 20px;
-}
-
-.method-option {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-}
-
-.method-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-}
-
-.method-label i {
-    font-size: 18px;
-    color: #666;
-}
-
-.code-input-container {
-    margin: 20px 0;
-}
-
-.code-input {
-    width: 100%;
-    padding: 12px;
-    font-size: 18px;
-    text-align: center;
-    letter-spacing: 4px;
-    border: 2px solid #ddd;
-    border-radius: 8px;
-    transition: border-color 0.2s;
-}
-
-.code-input:focus {
-    border-color: #2196F3;
-    outline: none;
-}
-
-.confirmation-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: center;
-    margin-top: 20px;
-}
-
-.action-button.cancel {
-    background-color: #9e9e9e;
-    color: white;
-}
-
-.action-button.cancel:hover {
-    background-color: #757575;
-}
-
-.action-button.confirm {
-    background-color: #4CAF50;
-    color: white;
-}
-
-.action-button.confirm:hover {
-    background-color: #388E3C;
-}
-
-.action-button i {
-    margin-right: 8px;
-}
-
-.form-totals {
-    margin-top: 15px;
-    padding: 10px;
-    background-color: #f5f5f5;
-    border-radius: 8px;
-    font-size: 14px;
-}
-
-.total-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 4px 0;
-    font-weight: 600;
-}
-
-.total-row span:first-child {
-    font-size: 16px;
-    font-weight: 600;
-}
-
-.total-row span:last-child {
-    font-size: 16px;
-    font-weight: 700;
-}
-
-.total-row:first-child {
-    border-bottom: 1px solid #ddd;
-    margin-bottom: 4px;
-    padding-bottom: 6px;
-}
-
-.total-row:last-child {
-    color: #4CAF50;
-    font-size: 18px;
-}
-
-.total-row:last-child span {
-    font-size: 18px;
-    font-weight: 700;
-}
-
-.booking-form button[type="submit"] {
-    height: 48px;
-    background-color: #4CAF50;
-    color: white;
-    border: none;
-    border-radius: 6px;
-    font-size: 16px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 0.2s;
-}
-
-.booking-form button[type="submit"]:hover {
-    background-color: #388E3C;
-}
-
-.booking-form button[type="submit"]:disabled {
-    background-color: #9e9e9e;
-    cursor: not-allowed;
-}
-
-.page-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 30px;
-}
-
-.logout-button {
-    background-color: #f44336;
-    color: white;
-    padding: 10px 20px;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-    transition: background-color 0.2s;
-}
-
-.logout-button:hover {
-    background-color: #d32f2f;
-}
-
-.logout-button i {
-    font-size: 18px;
-}
-
-.header-actions {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-}
-
-.cafe-selector {
-    min-width: 200px;
-}
-
-.cafe-select {
-    width: 100%;
-    padding: 8px 12px;
-    border: 1px solid #ddd;
-    border-radius: 6px;
-    font-size: 14px;
-    color: #333;
-    background-color: white;
-    cursor: pointer;
-    transition: border-color 0.2s, box-shadow 0.2s;
-}
-
-.cafe-select:focus {
-    outline: none;
-    border-color: #2196F3;
-    box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.1);
-}
-
-.cafe-select:hover {
-    border-color: #2196F3;
-}
-
-@media (max-width: 768px) {
-    .bookings-container {
-        padding: 10px;
-    }
-
-    .bookings-grid {
-        grid-template-columns: 1fr;
-        gap: 15px;
-    }
-
-    .booking-card {
-        padding: 15px;
-    }
-
-    .booking-header {
-        flex-direction: column;
-        gap: 10px;
-    }
-
-    .booking-title h3 {
-        font-size: 20px;
-    }
-
-    .status-badge {
-        align-self: flex-start;
-    }
-
-    .booking-main-info {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 10px;
-        padding: 5px 0;
-    }
-
-    .booking-main-info p {
-        font-size: 14px;
-    }
-
-    .booking-main-info p i {
-        width: 16px;
-    }
-
-    .booking-details {
-        padding: 12px;
-    }
-
-    .details-section p,
-    .price-section p {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 4px;
-    }
-
-    .details-section p strong,
-    .price-section p strong {
-        min-width: auto;
-    }
-
-    .booking-actions {
-        flex-direction: column;
-    }
-
-    .booking-actions .action-button {
-        width: 100%;
-    }
-
-    .create-button {
-        width: 50px;
-        height: 50px;
-        bottom: 20px;
-        right: 20px;
-        font-size: 20px;
-    }
-
-    .modal-content {
-        width: 95%;
-        padding: 15px;
-        margin: 10px;
-    }
-
-    .booking-form {
-        gap: 10px;
-    }
-
-    .booking-form label {
-        font-size: 14px;
-    }
-
-    .booking-form input,
-    .booking-form select,
-    .booking-form textarea {
-        padding: 10px;
-        font-size: 14px;
-    }
-
-    .confirmation-methods {
-        flex-direction: column;
-        gap: 10px;
-    }
-
-    .method-option {
-        padding: 10px;
-        border: 1px solid #ddd;
-        border-radius: 4px;
-    }
-
-    .confirmation-actions {
-        flex-direction: column;
-    }
-
-    .confirmation-actions .action-button {
-        width: 100%;
-    }
-
-    .confirmation-modal {
-        width: 90%;
-        max-width: 350px;
-    }
-
-    .confirmation-description {
-        font-size: 15px;
-        margin: 15px 0;
-    }
-
-    .header-actions {
-        flex-direction: column;
-        gap: 0.5rem;
-    }
-
-    .cafe-selector {
-        width: 100%;
-    }
-}
-
-@media (max-width: 480px) {
-    .booking-card {
-        padding: 12px;
-    }
-    .booking-title h3 {
-        font-size: 18px;
-    }
-    .booking-main-info p {
-        font-size: 13px;
-    }
-    .action-button {
-        font-size: 13px;
-    }
-    .create-button {
-        width: 45px;
-        height: 45px;
-        font-size: 18px;
-    }
-    .booking-actions {
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
-        overflow-x: auto;
-        gap: 6px;
-        margin-top: 10px;
-        padding-bottom: 2px;
-        -webkit-overflow-scrolling: touch;
-    }
-    .action-button-icon {
-        min-width: 38px !important;
-        min-height: 38px !important;
-        width: 38px !important;
-        height: 38px !important;
-        font-size: 1.1rem !important;
-    }
-    .action-button-icon i {
-        font-size: 1.2em !important;
-    }
-}
-
-.success-message {
-    position: fixed;
-    top: 20px;
-    right: 20px;
-    background-color: #4CAF50;
-    color: white;
-    padding: 15px 25px;
-    border-radius: 4px;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-    z-index: 1000;
+/* Тост */
+.toast-success {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.75rem 1.15rem;
+  border-radius: 10px;
+  background: var(--success, #16a34a);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(0, 0, 0, 0.2));
+  z-index: 2000;
 }
 
 .fade-enter-active,
 .fade-leave-active {
-    transition: all 0.3s ease;
+  transition: all 0.25s ease;
 }
 
 .fade-enter-from,
 .fade-leave-to {
-    opacity: 0;
-    transform: translateX(30px);
+  opacity: 0;
+  transform: translateY(10px);
 }
 
-.hall-pill-inline {
-    display: inline-flex !important;
-    align-items: center;
-    gap: 0.4rem;
-    font-weight: 600;
+@media (max-width: 768px) {
+  .bookings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .header-right {
+    width: 100%;
+  }
+
+  .modern-select {
+    flex: 1;
+    min-width: 140px;
+  }
+
+  .details-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
-.hall-dot-sm {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    display: inline-block;
+@media (max-width: 440px) {
+  .booking-card {
+    padding: 0.9rem;
+  }
+
+  .finance-strip {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
