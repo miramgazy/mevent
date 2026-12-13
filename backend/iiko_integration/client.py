@@ -289,39 +289,104 @@ class IikoCloudClient:
                 return []
             raise
 
+    @staticmethod
+    def _extract_section_tables(sec: dict) -> tuple[list[dict], int, int]:
+        raw_tables = sec.get('tables') or []
+        deleted_count = 0
+        tables: list[dict] = []
+        seen_ids: set[str] = set()
+
+        for t in raw_tables:
+            if not isinstance(t, dict):
+                continue
+            if t.get('isDeleted'):
+                deleted_count += 1
+                continue
+            tid = t.get('id')
+            if not tid or tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+            tables.append({
+                'id': tid,
+                'number': t.get('number'),
+                'name': t.get('name', '') or '',
+                'seatingCapacity': t.get('seatingCapacity'),
+            })
+
+        # Fallback: если tables пуст, пробуем извлечь столы из schema.tableElements (при returnSchema=True)
+        if not tables:
+            schema = sec.get('schema') if isinstance(sec.get('schema'), dict) else {}
+            for el in schema.get('tableElements') or []:
+                if not isinstance(el, dict):
+                    continue
+                tid = el.get('tableId') or el.get('id')
+                if not tid or tid in seen_ids:
+                    continue
+                seen_ids.add(tid)
+                tables.append({
+                    'id': tid,
+                    'number': el.get('number'),
+                    'name': el.get('name', '') or '',
+                    'seatingCapacity': el.get('seatingCapacity'),
+                })
+
+        return tables, len(raw_tables), deleted_count
+
     def get_available_restaurant_sections(self, terminal_group_ids: list[str]) -> list[dict]:
         if not terminal_group_ids:
             return []
-        data = self._post(
-            '/api/1/reserve/available_restaurant_sections',
-            {
-                'terminalGroupIds': terminal_group_ids,
-                'returnSchema': False,
-            },
-        )
-        sections = []
-        for sec in data.get('restaurantSections', []) or []:
-            tables = [
+
+        def _fetch(return_schema: bool) -> dict:
+            return self._post(
+                '/api/1/reserve/available_restaurant_sections',
                 {
-                    'id': t.get('id'),
-                    'number': t.get('number'),
-                    'name': t.get('name', ''),
-                    'seatingCapacity': t.get('seatingCapacity'),
-                }
-                for t in (sec.get('tables', []) or [])
-                if not t.get('isDeleted')
-            ]
-            sections.append({
-                'id': sec.get('id'),
-                'terminalGroupId': sec.get('terminalGroupId'),
-                'name': sec.get('name', ''),
-                'tables': tables,
-            })
+                    'terminalGroupIds': terminal_group_ids,
+                    'returnSchema': return_schema,
+                },
+            )
+
+        data = _fetch(return_schema=False)
+        raw_sections = data.get('restaurantSections', []) or []
+
+        def _parse(sec_list: list) -> tuple[list[dict], list[str]]:
+            parsed: list[dict] = []
+            diag: list[str] = []
+            for sec in sec_list:
+                if not isinstance(sec, dict):
+                    continue
+                tables, raw_cnt, del_cnt = self._extract_section_tables(sec)
+                parsed.append({
+                    'id': sec.get('id'),
+                    'terminalGroupId': sec.get('terminalGroupId'),
+                    'name': sec.get('name', ''),
+                    'tables': tables,
+                })
+                schema = sec.get('schema') if isinstance(sec.get('schema'), dict) else None
+                schema_info = f" schema_keys={list(schema.keys())}" if schema else ""
+                diag.append(
+                    f"{sec.get('name', '?')!r}(raw={raw_cnt},active={len(tables)},deleted={del_cnt},keys={list(sec.keys())}{schema_info})"
+                )
+            return parsed, diag
+
+        sections, diag_items = _parse(raw_sections)
+        total_tables = sum(len(s['tables']) for s in sections)
+
+        if sections and total_tables == 0:
+            logger.info(
+                "iiko /api/1/reserve/available_restaurant_sections returned 0 tables with returnSchema=False (%s); retrying with returnSchema=True",
+                ', '.join(diag_items),
+            )
+            data = _fetch(return_schema=True)
+            raw_sections = data.get('restaurantSections', []) or []
+            sections, diag_items = _parse(raw_sections)
+            total_tables = sum(len(s['tables']) for s in sections)
+
         logger.info(
-            "iiko /api/1/reserve/available_restaurant_sections returned %d section(s) for terminal_groups=%s (keys=%s)",
+            "iiko /api/1/reserve/available_restaurant_sections returned %d section(s), %d table(s) for terminal_groups=%s: %s",
             len(sections),
+            total_tables,
             terminal_group_ids,
-            list(data.keys()),
+            ', '.join(diag_items) if diag_items else 'none',
         )
         return sections
 
