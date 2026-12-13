@@ -147,34 +147,101 @@ class IikoCloudClient:
             raise IikoApiError(f"Сетевая ошибка при запросе {endpoint}: {exc}") from exc
 
         if response.status_code == 401 and retry_on_unauthorized:
-            logger.info("iikoCloud token expired, refreshing and retrying %s", endpoint)
-            self.get_access_token(force_refresh=True)
-            return self._post(endpoint, payload, retry_on_unauthorized=False)
+            body_text = (response.text or '').lower()
+            if 'is not allowed for this apilogin' not in body_text:
+                logger.info("iikoCloud token expired, refreshing and retrying %s", endpoint)
+                self.get_access_token(force_refresh=True)
+                return self._post(endpoint, payload, retry_on_unauthorized=False)
 
         return self._parse_response(response)
 
     def get_organizations(self, organization_ids: list[str] | None = None) -> list[dict]:
-        payload: dict = {'returnAdditionalInfo': True, 'includeDisabled': False}
+        """
+        Получает список организаций с поддержкой банкетов/резервов.
+        Сначала обращается к /api/1/reserve/available_organizations (модуль Banquets/Reserves),
+        при отсутствии прав или ошибке — откатывается на общий /api/1/organizations.
+        """
+        payload: dict = {'returnAdditionalInfo': True}
         if organization_ids:
             payload['organizationIds'] = [oid for oid in organization_ids if oid]
-        data = self._post('/api/1/organizations', payload)
+
+        try:
+            data = self._post('/api/1/reserve/available_organizations', payload)
+            orgs = data.get('organizations', [])
+            if orgs or not organization_ids:
+                return orgs
+        except IikoApiError as exc:
+            logger.info(
+                "Falling back from /api/1/reserve/available_organizations to /api/1/organizations: %s",
+                exc,
+            )
+
+        fallback_payload: dict = {'returnAdditionalInfo': True, 'includeDisabled': False}
+        if organization_ids:
+            fallback_payload['organizationIds'] = [oid for oid in organization_ids if oid]
+        data = self._post('/api/1/organizations', fallback_payload)
         return data.get('organizations', [])
 
+    @staticmethod
+    def _parse_terminal_groups_response(data: dict) -> list[dict]:
+        groups: list[dict] = []
+        seen_ids: set[str] = set()
+
+        def _append_item(item: dict, fallback_org_id: str | None = None, is_sleeping: bool = False):
+            tid = item.get('id')
+            if not tid or tid in seen_ids:
+                return
+            seen_ids.add(tid)
+            name = item.get('name', '') or ''
+            if is_sleeping and name and '(офлайн)' not in name:
+                name = f"{name} (офлайн)"
+            groups.append({
+                'id': tid,
+                'organizationId': item.get('organizationId') or fallback_org_id,
+                'name': name,
+                'address': item.get('address', '') or '',
+            })
+
+        for key, is_sleeping in (('terminalGroups', False), ('terminalGroupsInSleep', True)):
+            for entry in data.get(key, []) or []:
+                if not isinstance(entry, dict):
+                    continue
+                if isinstance(entry.get('items'), list):
+                    org_id = entry.get('organizationId')
+                    for item in entry.get('items', []):
+                        if isinstance(item, dict):
+                            _append_item(item, fallback_org_id=org_id, is_sleeping=is_sleeping)
+                elif entry.get('id'):
+                    _append_item(entry, is_sleeping=is_sleeping)
+
+        return groups
+
     def get_terminal_groups(self, organization_ids: list[str]) -> list[dict]:
+        """
+        Получает доступные терминальные группы для банкетов/резервов.
+        Сначала вызывает /api/1/reserve/available_terminal_groups (права модуля Reserves),
+        при отказе — автоматически переключается на /api/1/terminal_groups.
+        """
+        if not organization_ids:
+            return []
+
+        try:
+            data = self._post(
+                '/api/1/reserve/available_terminal_groups',
+                {'organizationIds': organization_ids},
+            )
+            return self._parse_terminal_groups_response(data)
+        except IikoApiError as exc:
+            logger.info(
+                "Falling back from /api/1/reserve/available_terminal_groups to /api/1/terminal_groups: %s",
+                exc,
+            )
+
         data = self._post(
             '/api/1/terminal_groups',
             {'organizationIds': organization_ids, 'includeDisabled': False},
         )
-        groups = []
-        for org_entry in data.get('terminalGroups', []):
-            for item in org_entry.get('items', []):
-                groups.append({
-                    'id': item.get('id'),
-                    'organizationId': item.get('organizationId') or org_entry.get('organizationId'),
-                    'name': item.get('name', ''),
-                    'address': item.get('address', ''),
-                })
-        return groups
+        return self._parse_terminal_groups_response(data)
 
     def get_available_restaurant_sections(self, terminal_group_ids: list[str]) -> list[dict]:
         if not terminal_group_ids:
@@ -187,7 +254,7 @@ class IikoCloudClient:
             },
         )
         sections = []
-        for sec in data.get('restaurantSections', []):
+        for sec in data.get('restaurantSections', []) or []:
             tables = [
                 {
                     'id': t.get('id'),
@@ -195,7 +262,8 @@ class IikoCloudClient:
                     'name': t.get('name', ''),
                     'seatingCapacity': t.get('seatingCapacity'),
                 }
-                for t in sec.get('tables', [])
+                for t in (sec.get('tables', []) or [])
+                if not t.get('isDeleted')
             ]
             sections.append({
                 'id': sec.get('id'),

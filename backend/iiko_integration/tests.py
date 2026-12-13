@@ -643,16 +643,26 @@ class IikoIntegrationModuleTests(APITestCase):
         def _fake_post(url, json=None, headers=None, timeout=20):
             if url.endswith('/api/v2/access_token'):
                 return _FakeResp({'token': 'v2-jwt-token-123', 'correlationId': 'corr-v2'})
-            if url.endswith('/api/1/organizations'):
+            if url.endswith('/api/1/reserve/available_organizations'):
                 return _FakeResp({'organizations': [{'id': 'org-uuid-111', 'name': 'Точка 1'}]})
-            if url.endswith('/api/1/terminal_groups'):
+            if url.endswith('/api/1/reserve/available_terminal_groups'):
                 return _FakeResp({
                     'terminalGroups': [
                         {'organizationId': 'org-uuid-111', 'items': [{'id': 'tg-1', 'name': 'Касса 1'}]}
                     ]
                 })
             if url.endswith('/api/1/reserve/available_restaurant_sections'):
-                return _FakeResp({'restaurantSections': [{'id': 'sec-1', 'name': 'Зал 1', 'tables': []}]})
+                return _FakeResp({
+                    'restaurantSections': [{
+                        'id': 'sec-1',
+                        'terminalGroupId': 'tg-1',
+                        'name': 'Зал 1',
+                        'tables': [
+                            {'id': 't-1', 'number': 1, 'name': 'Стол 1', 'seatingCapacity': 10, 'isDeleted': False},
+                            {'id': 't-del', 'number': 2, 'name': 'Удалённый', 'isDeleted': True},
+                        ],
+                    }]
+                })
             return _FakeResp({})
 
         mock_post.side_effect = _fake_post
@@ -710,10 +720,15 @@ class IikoIntegrationModuleTests(APITestCase):
 
         called_urls = [call.args[0] for call in mock_post.call_args_list]
         self.assertIn('https://api-ru.iiko.services/api/v2/access_token', called_urls)
-        self.assertIn('https://api-ru.iiko.services/api/1/organizations', called_urls)
-        self.assertIn('https://api-ru.iiko.services/api/1/terminal_groups', called_urls)
+        self.assertIn('https://api-ru.iiko.services/api/1/reserve/available_organizations', called_urls)
+        self.assertIn('https://api-ru.iiko.services/api/1/reserve/available_terminal_groups', called_urls)
+        self.assertIn('https://api-ru.iiko.services/api/1/reserve/available_restaurant_sections', called_urls)
         for u in called_urls:
             self.assertNotIn('/api/1/api/', u)
+
+        # Проверяем, что удалённый стол (isDeleted=True) отфильтрован
+        self.assertEqual(len(res_disc.data['restaurant_sections'][0]['tables']), 1)
+        self.assertEqual(res_disc.data['restaurant_sections'][0]['tables'][0]['id'], 't-1')
 
         auth_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/v2/access_token')][0]
         self.assertEqual(auth_call.kwargs['json'], {
@@ -721,7 +736,7 @@ class IikoIntegrationModuleTests(APITestCase):
             'appId': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
             'clientSecret': 'cafe-one-secret-777',
         })
-        tg_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/1/terminal_groups')][0]
+        tg_call = [c for c in mock_post.call_args_list if c.args[0].endswith('/api/1/reserve/available_terminal_groups')][0]
         self.assertEqual(tg_call.kwargs['json']['organizationIds'], ['org-uuid-111'])
 
         # 4) Менеджер кафе по-прежнему НЕ получает секреты через /schedule/, но может обновить залы/столы через /refresh-sections/
@@ -738,3 +753,35 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(len(res_ref.data['restaurant_sections']), 1)
         self.assertNotIn('cafe-one-api-key-1111', str(res_ref.data))
         self.assertNotIn('cafe-one-secret-777', str(res_ref.data))
+
+    @patch('iiko_integration.client.requests.post')
+    def test_terminal_groups_fallback_and_flat_sleep_response(self, mock_post):
+        class _Resp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+                self.content = b'{"ok":true}'
+                self.text = str(payload)
+
+            def json(self):
+                return self._payload
+
+        def _fake_post(url, json=None, headers=None, timeout=20):
+            if url.endswith('/api/1/access_token'):
+                return _Resp(200, {'token': 'tok-1'})
+            if url.endswith('/api/1/reserve/available_terminal_groups'):
+                return _Resp(401, {'errorDescription': 'Right api/1/reserve/available_terminal_groups is not allowed for this ApiLogin.'})
+            if url.endswith('/api/1/terminal_groups'):
+                return _Resp(200, {
+                    'terminalGroups': [{'id': 'tg-flat-1', 'organizationId': 'org-1', 'name': 'Основной'}],
+                    'terminalGroupsInSleep': [{'id': 'tg-sleep-2', 'organizationId': 'org-1', 'name': 'Банкетный'}],
+                })
+            return _Resp(200, {})
+
+        mock_post.side_effect = _fake_post
+        client = self.config.build_client()
+        groups = client.get_terminal_groups(['org-1'])
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]['id'], 'tg-flat-1')
+        self.assertEqual(groups[1]['id'], 'tg-sleep-2')
+        self.assertIn('(офлайн)', groups[1]['name'])
