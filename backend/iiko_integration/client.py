@@ -308,6 +308,7 @@ class IikoCloudClient:
             seen_ids.add(tid)
             tables.append({
                 'id': tid,
+                'posId': t.get('posId') or '',
                 'number': t.get('number'),
                 'name': t.get('name', '') or '',
                 'seatingCapacity': t.get('seatingCapacity'),

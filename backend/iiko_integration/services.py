@@ -49,22 +49,26 @@ def _resolve_hall_and_section(
     table_ids: list[str],
     explicit_section_id: str = '',
 ) -> tuple[str, str, str, set[str]]:
-    table_id_set = {str(t) for t in (table_ids or []) if t}
+    table_id_set = {str(t).strip().lower() for t in (table_ids or []) if str(t or '').strip()}
+    explicit_sec_lower = str(explicit_section_id or '').strip().lower()
     matched_sections: set[str] = set()
     if explicit_section_id:
-        matched_sections.add(str(explicit_section_id))
+        matched_sections.add(str(explicit_section_id).strip())
 
     hall_parts: list[str] = []
     section_names: list[str] = []
     table_labels: list[str] = []
 
     for section in config.restaurant_sections_cache or []:
-        sec_id = str(section.get('id') or '')
+        sec_id = str(section.get('id') or '').strip()
         sec_name = (section.get('name') or '').strip()
         matched_tables = []
-        for tbl in section.get('tables', []):
-            if str(tbl.get('id') or '') in table_id_set:
-                matched_sections.add(sec_id)
+        for tbl in section.get('tables', []) or []:
+            tbl_id = str(tbl.get('id') or '').strip().lower()
+            tbl_pos_id = str(tbl.get('posId') or '').strip().lower()
+            if (tbl_id and tbl_id in table_id_set) or (tbl_pos_id and tbl_pos_id in table_id_set):
+                if sec_id:
+                    matched_sections.add(sec_id)
                 num = tbl.get('number')
                 raw_name = (tbl.get('name') or '').strip()
                 if raw_name and num is not None and str(num) not in raw_name:
@@ -86,10 +90,29 @@ def _resolve_hall_and_section(
                 hall_parts.append(f"{sec_name}: {', '.join(matched_tables)}")
             else:
                 hall_parts.append(', '.join(matched_tables))
-        elif explicit_section_id and sec_id == str(explicit_section_id) and sec_name:
+        elif explicit_sec_lower and sec_id.lower() == explicit_sec_lower and sec_name:
             if sec_name not in section_names:
                 section_names.append(sec_name)
             hall_parts.append(sec_name)
+
+    if table_id_set and not table_labels and not section_names:
+        cached_sections = config.restaurant_sections_cache or []
+        sample_cached = []
+        total_cached_tables = 0
+        for s in cached_sections:
+            tlist = s.get('tables', []) or []
+            total_cached_tables += len(tlist)
+            for t in tlist[:2]:
+                if len(sample_cached) < 4:
+                    sample_cached.append({'id': t.get('id'), 'posId': t.get('posId'), 'name': t.get('name')})
+        logger.warning(
+            "iiko tableIds %s did not match any cached table for cafe=%s (cache: sections=%d, tables=%d, sample=%s)",
+            list(table_id_set),
+            config.cafe_id,
+            len(cached_sections),
+            total_cached_tables,
+            sample_cached,
+        )
 
     return (
         '; '.join(hall_parts)[:255],
@@ -104,25 +127,23 @@ def _resolve_mapped_hall(
     table_ids: list[str],
     matched_sections: set[str],
 ) -> CafeHall | None:
-    clean_table_ids = [str(t) for t in (table_ids or []) if t]
-    if clean_table_ids:
-        hall = CafeHall.objects.filter(
-            cafe=config.cafe,
-            is_active=True,
-            iiko_table_id__in=clean_table_ids,
-        ).first()
-        if hall:
-            return hall
+    clean_table_ids = {str(t).strip().lower() for t in (table_ids or []) if str(t or '').strip()}
+    clean_sections = {str(s).strip().lower() for s in (matched_sections or set()) if str(s or '').strip()}
+    active_halls = list(CafeHall.objects.filter(cafe=config.cafe, is_active=True))
 
-    if matched_sections:
-        hall = CafeHall.objects.filter(
-            cafe=config.cafe,
-            is_active=True,
-            iiko_section_id__in=list(matched_sections),
-            iiko_table_id='',
-        ).first()
-        if hall:
-            return hall
+    if clean_table_ids:
+        for hall in active_halls:
+            if hall.iiko_table_id and hall.iiko_table_id.strip().lower() in clean_table_ids:
+                return hall
+
+    if clean_sections:
+        for hall in active_halls:
+            if (
+                hall.iiko_section_id
+                and hall.iiko_section_id.strip().lower() in clean_sections
+                and not (hall.iiko_table_id or '').strip()
+            ):
+                return hall
 
     return None
 
@@ -619,6 +640,26 @@ def sync_upcoming_reserves_for_cafe(
     try:
         client = config.build_client()
 
+        # Актуализируем справочник залов и столов (включая posId), чтобы tableIds всегда резолвились в названия залов и столов
+        try:
+            tg_ids = config.get_effective_terminal_group_ids()
+            if not tg_ids and config.iiko_organization_id:
+                terminal_groups = client.get_terminal_groups([config.iiko_organization_id])
+                config.terminal_groups_cache = terminal_groups
+                tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
+                config.save(update_fields=['terminal_groups_cache'])
+            if tg_ids:
+                fresh_sections = client.get_available_restaurant_sections(tg_ids)
+                if fresh_sections:
+                    config.restaurant_sections_cache = fresh_sections
+                    config.save(update_fields=['restaurant_sections_cache'])
+        except IikoApiError as sec_exc:
+            logger.warning(
+                "iiko sections cache refresh skipped during sync for cafe=%s: %s",
+                config.cafe_id,
+                sec_exc,
+            )
+
         section_ids = list(config.restaurant_section_ids or [])
         # Добавляем секции, привязанные в CafeHall
         mapped_section_ids = list(
@@ -633,19 +674,6 @@ def sync_upcoming_reserves_for_cafe(
 
         if not section_ids:
             section_ids = [s.get('id') for s in (config.restaurant_sections_cache or []) if s.get('id')]
-
-        if not section_ids:
-            tg_ids = config.get_effective_terminal_group_ids()
-            if not tg_ids and config.iiko_organization_id:
-                terminal_groups = client.get_terminal_groups([config.iiko_organization_id])
-                config.terminal_groups_cache = terminal_groups
-                tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
-                config.save(update_fields=['terminal_groups_cache'])
-            if tg_ids:
-                sections = client.get_available_restaurant_sections(tg_ids)
-                config.restaurant_sections_cache = sections
-                config.save(update_fields=['restaurant_sections_cache'])
-                section_ids = [s.get('id') for s in sections if s.get('id')]
 
         if not section_ids:
             raise IikoApiError(
