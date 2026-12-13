@@ -44,12 +44,15 @@ def _parse_iiko_datetime(raw: str | None) -> datetime | None:
         return None
 
 
-def _resolve_hall_and_section(config: IikoOrganizationConfig, table_ids: list[str]) -> tuple[str, set[str]]:
-    if not table_ids:
-        return '', set()
-
-    table_id_set = {str(t) for t in table_ids if t}
+def _resolve_hall_and_section(
+    config: IikoOrganizationConfig,
+    table_ids: list[str],
+    explicit_section_id: str = '',
+) -> tuple[str, set[str]]:
+    table_id_set = {str(t) for t in (table_ids or []) if t}
     matched_sections: set[str] = set()
+    if explicit_section_id:
+        matched_sections.add(str(explicit_section_id))
     hall_parts: list[str] = []
 
     for section in config.restaurant_sections_cache or []:
@@ -67,6 +70,8 @@ def _resolve_hall_and_section(config: IikoOrganizationConfig, table_ids: list[st
                 hall_parts.append(f"{sec_name}: {', '.join(matched_tables)}")
             else:
                 hall_parts.append(', '.join(matched_tables))
+        elif explicit_section_id and sec_id == str(explicit_section_id) and sec_name:
+            hall_parts.append(sec_name)
 
     return '; '.join(hall_parts)[:255], matched_sections
 
@@ -201,11 +206,32 @@ def sync_reserve_payload(
     existing = BanquetBooking.objects.filter(cafe=config.cafe, external_id=external_id).first()
 
     # Определение зала: сначала по привязке CafeHall (1 стол iiko -> зал Mevent), затем fallback из кэша секций
-    table_ids = reserve_data.get('tableIds') or []
-    fallback_hall_info, matched_sections = _resolve_hall_and_section(config, table_ids)
+    table_ids = [str(t) for t in (reserve_data.get('tableIds') or []) if t]
+    explicit_section_id = str(
+        reserve_data.get('restaurantSectionId')
+        or reserve_data.get('sectionId')
+        or ''
+    ).strip()
+    fallback_hall_info, matched_sections = _resolve_hall_and_section(
+        config,
+        table_ids,
+        explicit_section_id=explicit_section_id,
+    )
     mapped_hall = _resolve_mapped_hall(config, table_ids, matched_sections)
 
-    if config.sync_only_mapped_halls and mapped_hall is None and existing is None:
+    # Не игнорируем резерв, если конкретные столы не указаны в резерве ИЛИ в настройках заведения не привязан ни один стол iiko
+    has_configured_table_mappings = CafeHall.objects.filter(
+        cafe=config.cafe,
+        is_active=True,
+    ).exclude(iiko_table_id='').exists()
+
+    if (
+        config.sync_only_mapped_halls
+        and has_configured_table_mappings
+        and table_ids
+        and mapped_hall is None
+        and existing is None
+    ):
         return 'ignored', 'Пропущено: стол iiko не привязан к залу в настройках организации.', None
 
     selected_sections = {str(s) for s in (config.restaurant_section_ids or []) if s}
@@ -437,33 +463,44 @@ def sync_reserve_payload(
 def _extract_reserve_ids_from_workload(workload: dict) -> list[str]:
     reserve_ids: list[str] = []
 
-    def _add(rid):
-        if rid and str(rid) not in reserve_ids:
-            reserve_ids.append(str(rid))
+    def _add_obj(obj):
+        if isinstance(obj, str) and obj.strip():
+            rid = obj.strip()
+        elif isinstance(obj, dict):
+            nested = obj.get('reserve') if isinstance(obj.get('reserve'), dict) else {}
+            rid = (
+                obj.get('id')
+                or obj.get('reserveId')
+                or obj.get('banquetId')
+                or obj.get('orderId')
+                or nested.get('id')
+                or nested.get('reserveId')
+            )
+            rid = str(rid).strip() if rid else ''
+        else:
+            rid = ''
+        if rid and rid not in reserve_ids:
+            reserve_ids.append(rid)
 
     for item in workload.get('reserves', []) or []:
-        if isinstance(item, dict):
-            _add(item.get('id'))
+        _add_obj(item)
 
     for sec_wl in workload.get('restaurantSectionsWorkloads', []) or []:
         if not isinstance(sec_wl, dict):
             continue
         for res in sec_wl.get('reserves', []) or []:
-            if isinstance(res, dict):
-                _add(res.get('id'))
+            _add_obj(res)
 
     for sec_wl in workload.get('sectionsWorkload', []) or []:
         if not isinstance(sec_wl, dict):
             continue
         for res in sec_wl.get('reserves', []) or []:
-            if isinstance(res, dict):
-                _add(res.get('id'))
+            _add_obj(res)
         for tbl_wl in sec_wl.get('tablesWorkload', []) or []:
             if not isinstance(tbl_wl, dict):
                 continue
             for res in tbl_wl.get('reserves', []) or []:
-                if isinstance(res, dict):
-                    _add(res.get('id'))
+                _add_obj(res)
 
     return reserve_ids
 
@@ -569,19 +606,52 @@ def sync_upcoming_reserves_for_cafe(
         date_chunks = _split_date_range(date_from, date_to, max_days=30)
         for chunk_from, chunk_to in date_chunks:
             workload = client.get_sections_workload(section_ids, chunk_from, chunk_to)
-            chunk_ids = _extract_reserve_ids_from_workload(workload)
+            raw_reserves = workload.get('reserves') if isinstance(workload, dict) else []
+            sample_keys = (
+                list(raw_reserves[0].keys())
+                if isinstance(raw_reserves, list) and raw_reserves and isinstance(raw_reserves[0], dict)
+                else []
+            )
+            chunk_ids = _extract_reserve_ids_from_workload(workload if isinstance(workload, dict) else {})
             logger.info(
-                "iiko workload for cafe=%s range=[%s .. %s] sections=%d keys=%s found=%d",
+                "iiko workload for cafe=%s range=[%s .. %s] sections=%d raw_reserves=%d sample_keys=%s found_ids=%d",
                 config.cafe_id,
                 chunk_from,
                 chunk_to,
                 len(section_ids),
-                list(workload.keys()) if isinstance(workload, dict) else [],
+                len(raw_reserves) if isinstance(raw_reserves, list) else -1,
+                sample_keys,
                 len(chunk_ids),
             )
             for rid in chunk_ids:
                 if rid not in reserve_ids:
                     reserve_ids.append(rid)
+
+        # Fallback: если с dateTo ничего не вернулось, пробуем один запрос без dateTo (по докам iiko dateTo опционален)
+        if not reserve_ids and date_to:
+            try:
+                workload_open = client.get_sections_workload(section_ids, date_from, None)
+                raw_open = workload_open.get('reserves') if isinstance(workload_open, dict) else []
+                sample_open_keys = (
+                    list(raw_open[0].keys())
+                    if isinstance(raw_open, list) and raw_open and isinstance(raw_open[0], dict)
+                    else []
+                )
+                open_ids = _extract_reserve_ids_from_workload(workload_open if isinstance(workload_open, dict) else {})
+                logger.info(
+                    "iiko workload (open-ended without dateTo) for cafe=%s from=%s sections=%d raw_reserves=%d sample_keys=%s found_ids=%d",
+                    config.cafe_id,
+                    date_from,
+                    len(section_ids),
+                    len(raw_open) if isinstance(raw_open, list) else -1,
+                    sample_open_keys,
+                    len(open_ids),
+                )
+                for rid in open_ids:
+                    if rid not in reserve_ids:
+                        reserve_ids.append(rid)
+            except IikoApiError as open_exc:
+                logger.info("iiko open-ended workload fallback skipped for cafe=%s: %s", config.cafe_id, open_exc)
 
         # Собираем существующие активные iiko-заявки в этом диапазоне для сверки отмен
         start_dt = _parse_iiko_datetime(date_from)
@@ -615,7 +685,7 @@ def sync_upcoming_reserves_for_cafe(
                     if ext_id:
                         returned_ids.add(ext_id)
                     existed_before = BanquetBooking.objects.filter(cafe=config.cafe, external_id=ext_id).exists()
-                    status_str, _msg, booking = sync_reserve_payload(config, reserve_info)
+                    status_str, sync_msg, booking = sync_reserve_payload(config, reserve_info)
                     if status_str == 'processed' and booking is not None:
                         if booking.event_status == 'cancelled' and existed_before:
                             cancelled_count += 1
@@ -625,6 +695,16 @@ def sync_upcoming_reserves_for_cafe(
                             created_count += 1
                     else:
                         ignored_count += 1
+                        logger.info(
+                            "iiko reserve %s ignored for cafe=%s: %s (keys=%s, has_order=%s, tableIds=%s, status=%s)",
+                            ext_id or '(no-id)',
+                            config.cafe_id,
+                            sync_msg,
+                            list(res_obj.keys()) if isinstance(res_obj, dict) else [],
+                            bool(res_obj.get('order')) if isinstance(res_obj, dict) else False,
+                            res_obj.get('tableIds') if isinstance(res_obj, dict) else None,
+                            res_obj.get('status') if isinstance(res_obj, dict) else None,
+                        )
 
         # Если ранее импортированной брони вообще нет в ответе status_by_id — переводим в cancelled
         completely_gone_ids = [ext_id for ext_id in missing_existing_ids if ext_id not in returned_ids]

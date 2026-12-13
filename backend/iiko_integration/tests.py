@@ -457,7 +457,7 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(booking.hall_id, hall.id)
         self.assertEqual(booking.hall_info, 'Изумрудный Банкетный Зал')
 
-        # При sync_only_mapped_halls=True бронь на непривязанный стол игнорируется
+        # При sync_only_mapped_halls=True бронь на непривязанный конкретный стол игнорируется
         self.config.sync_only_mapped_halls = True
         self.config.save()
 
@@ -470,6 +470,30 @@ class IikoIntegrationModuleTests(APITestCase):
             HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
         )
         self.assertFalse(BanquetBooking.objects.filter(external_id='res-unmapped-1').exists())
+
+        # Но если в резерве конкретные столы не указаны (tableIds=[]), он НЕ игнорируется и попадает в таблицу
+        no_table_payload = _sample_banquet_webhook(reserve_id='res-no-tables-1')
+        no_table_payload[0]['eventInfo']['reserve']['tableIds'] = []
+        self.client.post(
+            webhook_url,
+            no_table_payload,
+            format='json',
+            HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
+        )
+        self.assertTrue(BanquetBooking.objects.filter(external_id='res-no-tables-1').exists())
+
+        # И если в заведении не настроена привязка конкретных столов, бронь также не игнорируется
+        hall.iiko_table_id = ''
+        hall.save(update_fields=['iiko_table_id'])
+        any_table_payload = _sample_banquet_webhook(reserve_id='res-any-table-1')
+        any_table_payload[0]['eventInfo']['reserve']['tableIds'] = ['table-unknown-100']
+        self.client.post(
+            webhook_url,
+            any_table_payload,
+            format='json',
+            HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
+        )
+        self.assertTrue(BanquetBooking.objects.filter(external_id='res-any-table-1').exists())
 
     def test_schedule_window_and_dispatch_task(self):
         self.config.auto_sync_enabled = True

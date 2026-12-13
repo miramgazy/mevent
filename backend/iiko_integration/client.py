@@ -399,14 +399,16 @@ class IikoCloudClient:
         )
         return sections
 
-    def get_sections_workload(self, section_ids: list[str], date_from: str, date_to: str) -> dict:
+    def get_sections_workload(self, section_ids: list[str], date_from: str, date_to: str | None = None) -> dict:
+        payload: dict = {
+            'restaurantSectionIds': section_ids,
+            'dateFrom': date_from,
+        }
+        if date_to:
+            payload['dateTo'] = date_to
         return self._post(
             '/api/1/reserve/restaurant_sections_workload',
-            {
-                'restaurantSectionIds': section_ids,
-                'dateFrom': date_from,
-                'dateTo': date_to,
-            },
+            payload,
         )
 
     def get_reserves_by_ids(self, organization_id: str, reserve_ids: list[str]) -> list[dict]:
