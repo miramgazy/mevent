@@ -4,7 +4,7 @@
       <div class="header-left">
         <router-link v-if="isSuperAdmin" to="/cafes" class="back-link">
           <i class="fas fa-arrow-left"></i>
-          <span>К списку кафе</span>
+          <span>К списку заведений</span>
         </router-link>
         <h1 class="page-heading">
           Настройки заведения

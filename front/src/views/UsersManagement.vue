@@ -1,819 +1,1106 @@
 <template>
-    <div class="users-container">
-        <div class="page-header">
-            <h2 class="page-title">Управление пользователями</h2>
-            <button class="create-button" @click="showForm = true">
-                <i class="fas fa-user-plus"></i>
-            </button>
+  <div class="management-page">
+    <!-- Шапка страницы -->
+    <div class="page-header">
+      <div class="header-left">
+        <div class="title-row">
+          <h1 class="page-heading">Управление пользователями</h1>
+          <span class="count-pill">{{ filteredUsers.length }}</span>
         </div>
+        <p class="page-subtitle">Учётные записи сотрудников, роли доступа и привязка к заведениям</p>
+      </div>
 
-        <!-- Форма создания пользователя -->
-        <div v-if="showForm" class="modal-overlay">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h3>Создание нового пользователя</h3>
-                    <button class="close-button" @click="closeForm">&times;</button>
-                </div>
-                <form @submit.prevent="createUser" class="user-form">
-                    <div class="form-group">
-                        <label>
-                            <i class="fas fa-user"></i>
-                            Имя пользователя
-                        </label>
-                        <input v-model="form.username" type="text" required />
-                        <small class="form-text">Имя пользователя должно содержать только латинские буквы, цифры и знак подчеркивания</small>
-                    </div>
-
-                    <div class="form-group">
-                        <label>
-                            <i class="fas fa-envelope"></i>
-                            Email
-                        </label>
-                        <input v-model="form.email" type="email" required />
-                    </div>
-
-                    <div class="form-group">
-                        <label>
-                            <i class="fas fa-phone"></i>
-                            Номер телефона
-                        </label>
-                        <input 
-                            v-model="form.phone_number" 
-                            v-mask="'+7 ### ### ## ##'"
-                            type="tel" 
-                            placeholder="+7 ___ ___ __ __"
-                            required 
-                            @focus="handlePhoneFocus"
-                        />
-                        <small class="form-text">Формат: +7 777 888 99 00</small>
-                    </div>
-
-                    <div class="form-group">
-                        <label>
-                            <i class="fas fa-lock"></i>
-                            Пароль
-                        </label>
-                        <input v-model="form.password" type="password" :required="!form.id" />
-                        <small v-if="form.id" class="form-text">Оставьте пустым, если не хотите менять пароль</small>
-                        <small v-else class="form-text">Пароль должен содержать только латинские буквы, цифры и знак подчеркивания</small>
-                    </div>
-
-                    <div class="form-group">
-                        <label>
-                            <i class="fas fa-user-tag"></i>
-                            Роль
-                        </label>
-                        <select v-model="form.role_input" required>
-                            <option value="superadmin">Супер-администратор</option>
-                            <option value="admin">Администратор кафе</option>
-                            <option value="assistant">Ассистент</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group" v-if="form.role_input !== 'superadmin'">
-                        <label>
-                            <i class="fas fa-store"></i>
-                            Кафе
-                        </label>
-                        <select v-model="form.cafe" required>
-                            <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
-                                {{ cafe.name }}
-                            </option>
-                        </select>
-                    </div>
-
-                    <div class="form-actions">
-                        <button type="submit" class="submit-button" :disabled="loading">
-                            <i class="fas fa-save"></i>
-                            {{ loading ? 'Создание...' : 'Создать' }}
-                        </button>
-                        <button type="button" class="cancel-button" @click="closeForm">
-                            <i class="fas fa-times"></i>
-                            Отмена
-                        </button>
-                    </div>
-                </form>
-                <div v-if="error" class="error">{{ error }}</div>
-            </div>
-        </div>
-
-        <!-- Список пользователей -->
-        <div class="users-container">
-            <!-- Супер-администраторы -->
-            <div class="user-group" v-if="superAdmins.length">
-                <h3 class="group-title">Супер-администраторы</h3>
-                <div class="users-grid">
-                    <div v-for="user in superAdmins" :key="user.id" class="user-card">
-                        <div class="user-header">
-                            <div class="user-info">
-                                <h3>{{ user.username }}</h3>
-                                <span :class="['role-badge', user.role]">
-                                    Супер-администратор
-                                </span>
-                            </div>
-                            <div class="user-actions">
-                                <button class="action-button edit" @click="editUser(user)">
-                                    <i class="fas fa-edit"></i>
-                                </button>
-                                <button class="action-button delete" @click="deleteUser(user.id)">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="user-details">
-                            <p><i class="fas fa-envelope"></i> {{ user.email }}</p>
-                            <p><i class="fas fa-clock"></i> Создан: {{ formatDate(user.date_joined) }}</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Группировка по кафе -->
-            <div v-for="cafe in cafes" :key="cafe.id" class="user-group">
-                <div class="group-header" @click="toggleCafeGroup(cafe.id)">
-                    <h3 class="group-title">{{ cafe.name }}</h3>
-                    <button class="toggle-button" :class="{ 'collapsed': !isCafeExpanded(cafe.id) }">
-                        <i class="fas" :class="isCafeExpanded(cafe.id) ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
-                    </button>
-                </div>
-                <div class="users-grid" v-show="isCafeExpanded(cafe.id)">
-                    <!-- Администраторы кафе -->
-                    <div v-for="user in getCafeUsers(cafe.id, 'admin')" :key="user.id" class="user-card">
-                        <div class="user-header">
-                            <div class="user-info">
-                                <h3>{{ user.username }}</h3>
-                                <span :class="['role-badge', user.role]">
-                                    Администратор кафе
-                                </span>
-                            </div>
-                            <div class="user-actions">
-                                <button class="action-button edit" @click="editUser(user)">
-                                    <i class="fas fa-edit"></i>
-                                </button>
-                                <button class="action-button delete" @click="deleteUser(user.id)">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="user-details">
-                            <p><i class="fas fa-envelope"></i> {{ user.email }}</p>
-                            <p><i class="fas fa-clock"></i> Создан: {{ formatDate(user.date_joined) }}</p>
-                        </div>
-                    </div>
-
-                    <!-- Ассистенты -->
-                    <div v-for="user in getCafeUsers(cafe.id, 'assistant')" :key="user.id" class="user-card">
-                        <div class="user-header">
-                            <div class="user-info">
-                                <h3>{{ user.username }}</h3>
-                                <span :class="['role-badge', user.role]">
-                                    Ассистент
-                                </span>
-                            </div>
-                            <div class="user-actions">
-                                <button class="action-button edit" @click="editUser(user)">
-                                    <i class="fas fa-edit"></i>
-                                </button>
-                                <button class="action-button delete" @click="deleteUser(user.id)">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="user-details">
-                            <p><i class="fas fa-envelope"></i> {{ user.email }}</p>
-                            <p><i class="fas fa-clock"></i> Создан: {{ formatDate(user.date_joined) }}</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+      <div class="header-right">
+        <button type="button" class="btn-primary" @click="openCreateForm">
+          <i class="fas fa-user-plus"></i>
+          <span>Добавить пользователя</span>
+        </button>
+      </div>
     </div>
+
+    <!-- Тулбар поиска и фильтров -->
+    <div class="toolbar-card">
+      <div class="search-field">
+        <i class="fas fa-search"></i>
+        <input
+          v-model="searchQuery"
+          type="text"
+          placeholder="Поиск по логину, email, телефону или заведению..."
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="clear-btn"
+          @click="searchQuery = ''"
+          aria-label="Очистить"
+        >
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <select v-if="cafes.length" v-model="selectedCafeFilter" class="modern-select">
+        <option :value="null">Все заведения</option>
+        <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
+          {{ cafe.name }}
+        </option>
+      </select>
+
+      <div class="filter-pills">
+        <button
+          v-for="opt in roleFilterOptions"
+          :key="opt.value"
+          type="button"
+          :class="['pill-btn', { active: selectedRoleFilter === opt.value }]"
+          @click="selectedRoleFilter = opt.value"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Состояния -->
+    <div v-if="loading && !users.length" class="state-box">
+      <i class="fas fa-spinner fa-spin"></i>
+      <span>Загрузка пользователей...</span>
+    </div>
+
+    <div v-if="pageError" class="state-box error">
+      <i class="fas fa-exclamation-triangle"></i>
+      <span>{{ pageError }}</span>
+    </div>
+
+    <!-- Таблица-список пользователей -->
+    <div v-if="filteredUsers.length" class="table-card">
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Пользователь</th>
+              <th>Роль</th>
+              <th>Заведение</th>
+              <th>Телефон</th>
+              <th>Создан</th>
+              <th class="text-right">Действия</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="user in filteredUsers" :key="user.id" class="data-row">
+              <td>
+                <div class="user-cell">
+                  <span :class="['user-avatar', user.role]">
+                    {{ (user.username || '?').slice(0, 1).toUpperCase() }}
+                  </span>
+                  <div class="user-info">
+                    <span class="cell-primary">{{ user.username }}</span>
+                    <span class="cell-sub">{{ user.email || 'Email не указан' }}</span>
+                  </div>
+                </div>
+              </td>
+
+              <td>
+                <span :class="['role-pill', user.role]">
+                  <i :class="roleIcon(user.role)"></i>
+                  <span>{{ roleLabel(user.role) }}</span>
+                </span>
+              </td>
+
+              <td>
+                <router-link
+                  v-if="user.cafe?.id"
+                  :to="`/cafes/${user.cafe.id}/settings`"
+                  class="venue-link"
+                >
+                  <i class="fas fa-store"></i>
+                  <span>{{ user.cafe.name }}</span>
+                </router-link>
+                <span v-else-if="user.role === 'superadmin'" class="cell-sub">Все заведения</span>
+                <span v-else class="cell-sub">Не привязано</span>
+              </td>
+
+              <td>
+                <span v-if="user.phone_number" class="cell-mono">{{ user.phone_number }}</span>
+                <span v-else class="cell-sub">—</span>
+              </td>
+
+              <td>
+                <span class="cell-sub">{{ formatDate(user.date_joined) }}</span>
+              </td>
+
+              <td class="text-right">
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="icon-btn warning"
+                    title="Редактировать"
+                    @click="editUser(user)"
+                  >
+                    <i class="fas fa-edit"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn danger"
+                    title="Удалить"
+                    @click="confirmDeleteUser(user)"
+                  >
+                    <i class="fas fa-trash"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div v-else-if="!loading" class="state-box">
+      <i class="fas fa-users-slash"></i>
+      <span>Пользователей по выбранным фильтрам не найдено.</span>
+    </div>
+
+    <!-- Модалка создания / редактирования пользователя -->
+    <Teleport to="body">
+      <div v-if="showForm" class="mgmt-modal-overlay" @click.self="closeForm">
+        <div class="mgmt-modal-card" role="dialog" aria-modal="true">
+          <div class="mgmt-modal-header">
+            <h3>{{ form.id ? 'Редактировать пользователя' : 'Новый пользователь' }}</h3>
+            <button type="button" class="mgmt-modal-close" @click="closeForm" aria-label="Закрыть">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
+
+          <form class="mgmt-modal-body" @submit.prevent="saveUser">
+            <div class="form-grid">
+              <div class="field">
+                <label for="u-username">Логин *</label>
+                <input
+                  id="u-username"
+                  v-model.trim="form.username"
+                  type="text"
+                  required
+                  placeholder="ivan_admin"
+                  autocomplete="off"
+                />
+                <small class="field-hint">Латиница, цифры и знак «_»</small>
+              </div>
+
+              <div class="field">
+                <label for="u-email">Email *</label>
+                <input
+                  id="u-email"
+                  v-model.trim="form.email"
+                  type="email"
+                  required
+                  placeholder="user@example.com"
+                />
+              </div>
+
+              <div class="field">
+                <label for="u-phone">Телефон *</label>
+                <input
+                  id="u-phone"
+                  v-model="form.phone_number"
+                  v-mask="'+7 ### ### ## ##'"
+                  type="tel"
+                  placeholder="+7 ___ ___ __ __"
+                  required
+                  @focus="handlePhoneFocus"
+                />
+                <small class="field-hint">Формат: +7 777 888 99 00</small>
+              </div>
+
+              <div class="field">
+                <label for="u-password">Пароль {{ form.id ? '(опционально)' : '*' }}</label>
+                <input
+                  id="u-password"
+                  v-model="form.password"
+                  type="password"
+                  :required="!form.id"
+                  autocomplete="new-password"
+                  :placeholder="form.id ? 'Оставьте пустым, чтобы не менять' : 'Введите пароль'"
+                />
+                <small class="field-hint">
+                  {{ form.id ? 'Оставьте пустым, чтобы сохранить текущий' : 'Латиница, цифры и знак «_»' }}
+                </small>
+              </div>
+
+              <div class="field" :class="{ 'full-span': form.role_input === 'superadmin' }">
+                <label for="u-role">Роль *</label>
+                <select id="u-role" v-model="form.role_input" required>
+                  <option value="superadmin">Супер-администратор</option>
+                  <option value="admin">Администратор заведения</option>
+                  <option value="assistant">Ассистент</option>
+                </select>
+              </div>
+
+              <div v-if="form.role_input !== 'superadmin'" class="field">
+                <label for="u-cafe">Заведение *</label>
+                <select id="u-cafe" v-model="form.cafe" required>
+                  <option disabled value="">— Выберите заведение —</option>
+                  <option v-for="cafe in cafes" :key="cafe.id" :value="cafe.id">
+                    {{ cafe.name }}
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div v-if="modalError" class="modal-error-box">
+              <i class="fas fa-exclamation-circle"></i>
+              <span>{{ modalError }}</span>
+            </div>
+
+            <div class="mgmt-modal-footer">
+              <button type="button" class="btn-outline" :disabled="saving" @click="closeForm">
+                Отмена
+              </button>
+              <button type="submit" class="btn-primary" :disabled="saving">
+                <i :class="saving ? 'fas fa-spinner fa-spin' : 'fas fa-check'"></i>
+                <span>{{ saving ? 'Сохранение...' : form.id ? 'Сохранить' : 'Создать' }}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Модалка подтверждения удаления -->
+    <Teleport to="body">
+      <div v-if="userToDelete" class="mgmt-modal-overlay" @click.self="userToDelete = null">
+        <div class="mgmt-modal-card sm" role="dialog" aria-modal="true">
+          <div class="mgmt-modal-header">
+            <h3>Удалить пользователя?</h3>
+            <button type="button" class="mgmt-modal-close" @click="userToDelete = null">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
+          <div class="mgmt-modal-body">
+            <p class="confirm-text">
+              Вы уверены, что хотите удалить пользователя «<strong>{{ userToDelete.username }}</strong>»?
+            </p>
+            <div class="mgmt-modal-footer">
+              <button type="button" class="btn-outline" :disabled="saving" @click="userToDelete = null">
+                Отмена
+              </button>
+              <button type="button" class="btn-danger" :disabled="saving" @click="performDeleteUser">
+                <i :class="saving ? 'fas fa-spinner fa-spin' : 'fas fa-trash'"></i>
+                <span>{{ saving ? 'Удаление...' : 'Удалить' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <Transition name="fade">
+      <div v-if="toastMessage" class="toast-success">
+        <i class="fas fa-check-circle"></i>
+        <span>{{ toastMessage }}</span>
+      </div>
+    </Transition>
+  </div>
 </template>
 
-<script>
-//import axios from 'axios'
+<script setup>
+import { ref, computed, onMounted } from 'vue'
 import axios from '../plugins/axios'
-import { ref, onMounted } from 'vue'
 
-export default {
-    name: 'UsersManagement',
-    setup() {
-        const users = ref([])
-        const cafes = ref([])
-        const showForm = ref(false)
-        const loading = ref(false)
-        const error = ref(null)
-        const expandedCafes = ref(new Set()) // Для хранения состояния развернутых групп
-        const form = ref({
-            id: null,
-            username: '',
-            email: '',
-            phone_number: '+7 ',
-            password: '',
-            role_input: 'assistant',
-            cafe: ''
-        })
+const users = ref([])
+const cafes = ref([])
+const loading = ref(false)
+const saving = ref(false)
+const pageError = ref('')
+const modalError = ref('')
+const toastMessage = ref('')
 
-        const toggleCafeGroup = (cafeId) => {
-            if (expandedCafes.value.has(cafeId)) {
-                expandedCafes.value.delete(cafeId)
-            } else {
-                expandedCafes.value.add(cafeId)
-            }
-        }
+const searchQuery = ref('')
+const selectedCafeFilter = ref(null)
+const selectedRoleFilter = ref('all')
 
-        const isCafeExpanded = (cafeId) => {
-            return expandedCafes.value.has(cafeId)
-        }
+const roleFilterOptions = [
+  { value: 'all', label: 'Все роли' },
+  { value: 'superadmin', label: 'Суперадмины' },
+  { value: 'admin', label: 'Администраторы' },
+  { value: 'assistant', label: 'Ассистенты' },
+]
 
-        const fetchUsers = async () => {
-            try {
-                const token = localStorage.getItem('access')
-                const response = await axios.get('/api/users/', {
-                    headers: { Authorization: `Bearer ${token}` }
-                })
-                users.value = response.data
-                // Фильтруем супер-администраторов
-                superAdmins.value = response.data.filter(user => user.role === 'superadmin')
-            } catch (err) {
-                error.value = 'Ошибка загрузки пользователей'
-                console.error(err)
-            }
-        }
+const showForm = ref(false)
+const userToDelete = ref(null)
 
-        const fetchCafes = async () => {
-            try {
-                const token = localStorage.getItem('access')
-                const response = await axios.get('/api/cafes/', {
-                    headers: { Authorization: `Bearer ${token}` }
-                })
-                cafes.value = response.data
-            } catch (err) {
-                error.value = 'Ошибка загрузки кафе'
-                console.error(err)
-            }
-        }
+const emptyForm = () => ({
+  id: null,
+  username: '',
+  email: '',
+  phone_number: '+7 ',
+  password: '',
+  role_input: 'assistant',
+  cafe: '',
+})
 
-        const isValidLatinCharacters = (value) => {
-            return /^[a-zA-Z0-9_]+$/.test(value);
-        };
+const form = ref(emptyForm())
 
-        const createUser = async () => {
-            loading.value = true
-            error.value = null
-            try {
-                const token = localStorage.getItem('access')
-                const data = { ...form.value }
-                
-                // Форматируем номер телефона перед отправкой (убираем пробелы)
-                if (data.phone_number) {
-                    data.phone_number = data.phone_number.replace(/\s/g, '')
-                }
-                
-                // Валидация имени пользователя
-                if (!isValidLatinCharacters(data.username)) {
-                    error.value = 'Имя пользователя должно содержать только латинские буквы, цифры и знак подчеркивания'
-                    loading.value = false
-                    return
-                }
-
-                // Валидация пароля при создании нового пользователя
-                if (!form.value.id) {
-                    if (!data.password) {
-                        error.value = 'Пароль обязателен для нового пользователя'
-                        loading.value = false
-                        return
-                    }
-                    if (!isValidLatinCharacters(data.password)) {
-                        error.value = 'Пароль должен содержать только латинские буквы, цифры и знак подчеркивания'
-                        loading.value = false
-                        return
-                    }
-                } else if (data.password && !isValidLatinCharacters(data.password)) {
-                    error.value = 'Пароль должен содержать только латинские буквы, цифры и знак подчеркивания'
-                    loading.value = false
-                    return
-                }
-                
-                console.log('Отправляемые данные:', data)
-
-                
-                // Удаляем id при создании нового пользователя
-                delete data.id
-
-                // Если это обновление и пароль пустой, удаляем его из запроса
-                if (form.value.id && !data.password) {
-                    delete data.password
-                }
-
-                if (form.value.id) {
-                    // Обновление существующего пользователя
-                    await axios.put(`/api/users/${form.value.id}/update/`, data, {
-                        headers: { Authorization: `Bearer ${token}` }
-                    })
-                } else {
-                    // Создание нового пользователя
-                    await axios.post('/api/users/create/', data, {
-                        headers: { Authorization: `Bearer ${token}` }
-                    })
-                }
-                await fetchUsers()
-                closeForm()
-            } catch (err) {
-                if (err.response?.data) {
-                    // Обработка ошибок валидации
-                    const errors = err.response.data
-                    const errorMessages = []
-                    for (const field in errors) {
-                        if (Array.isArray(errors[field])) {
-                            errorMessages.push(...errors[field])
-                        } else {
-                            errorMessages.push(errors[field])
-                        }
-                    }
-                    error.value = errorMessages.join(', ')
-                } else {
-                    error.value = 'Ошибка при сохранении пользователя'
-                }
-                console.error(err.response?.data)
-            } finally {
-                loading.value = false
-            }
-        }
-
-        const deleteUser = async (userId) => {
-            if (!confirm('Вы уверены, что хотите удалить этого пользователя?')) return
-            try {
-                const token = localStorage.getItem('access')
-                await axios.delete(`/api/users/${userId}/`, {
-                    headers: { Authorization: `Bearer ${token}` }
-                })
-                await fetchUsers()
-            } catch (err) {
-                error.value = 'Ошибка удаления пользователя'
-                console.error(err)
-            }
-        }
-
-        const editUser = (user) => {
-            console.log('Editing user:', user) // Для отладки
-            form.value = {
-                id: user.id,
-                username: user.username,
-                email: user.email,
-                phone_number: user.phone_number || '',
-                password: '', // Пустой пароль при редактировании
-                role_input: user.role, // Используем role_input вместо role
-                cafe: user.cafe ? user.cafe.id : null // Сохраняем ID кафе
-            }
-            showForm.value = true
-        }
-
-        const handlePhoneFocus = (event) => {
-            if (!form.value.phone_number) {
-                form.value.phone_number = '+7 '
-            }
-        }
-
-        const closeForm = () => {
-            showForm.value = false
-            form.value = {
-                id: null,
-                username: '',
-                email: '',
-                phone_number: '+7 ',
-                password: '',
-                role_input: 'assistant',
-                cafe: ''
-            }
-            error.value = null
-        }
-
-        const getCafeName = (cafeId) => {
-            const cafe = cafes.value.find(c => c.id === cafeId)
-            return cafe ? cafe.name : 'Неизвестное кафе'
-        }
-
-        const formatDate = (date) => {
-            return new Date(date).toLocaleDateString('ru-RU')
-        }
-
-        const getCafeUsers = (cafeId, role) => {
-            return users.value.filter(user => user.cafe && user.cafe.id === cafeId && user.role === role)
-        }
-
-        const superAdmins = ref([])
-
-        onMounted(() => {
-            fetchUsers()
-            fetchCafes()
-        })
-
-        return {
-            users,
-            cafes,
-            showForm,
-            loading,
-            error,
-            form,
-            createUser,
-            deleteUser,
-            editUser,
-            closeForm,
-            getCafeName,
-            formatDate,
-            getCafeUsers,
-            superAdmins,
-            toggleCafeGroup,
-            isCafeExpanded,
-            handlePhoneFocus
-        }
-    }
+const notify = (msg) => {
+  toastMessage.value = msg
+  setTimeout(() => {
+    toastMessage.value = ''
+  }, 3000)
 }
+
+const roleLabel = (role) => {
+  if (role === 'superadmin') return 'Супер-администратор'
+  if (role === 'admin') return 'Администратор заведения'
+  return 'Ассистент'
+}
+
+const roleIcon = (role) => {
+  if (role === 'superadmin') return 'fas fa-crown'
+  if (role === 'admin') return 'fas fa-user-shield'
+  return 'fas fa-user'
+}
+
+const formatDate = (date) => {
+  if (!date) return '—'
+  return new Date(date).toLocaleDateString('ru-RU')
+}
+
+const filteredUsers = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  const roleWeight = { superadmin: 0, admin: 1, assistant: 2 }
+
+  return users.value
+    .filter((u) => {
+      if (selectedRoleFilter.value !== 'all' && u.role !== selectedRoleFilter.value) {
+        return false
+      }
+      if (selectedCafeFilter.value !== null) {
+        if (!u.cafe || u.cafe.id !== selectedCafeFilter.value) return false
+      }
+      if (q) {
+        const hay = [u.username, u.email, u.phone_number, u.cafe?.name, roleLabel(u.role)]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+    .sort((a, b) => {
+      const rw = (roleWeight[a.role] ?? 9) - (roleWeight[b.role] ?? 9)
+      if (rw !== 0) return rw
+      return (a.username || '').localeCompare(b.username || '')
+    })
+})
+
+const fetchUsers = async () => {
+  loading.value = true
+  pageError.value = ''
+  try {
+    const { data } = await axios.get('/api/users/')
+    users.value = data
+  } catch (err) {
+    pageError.value = err.response?.data?.detail || 'Ошибка загрузки пользователей'
+  } finally {
+    loading.value = false
+  }
+}
+
+const fetchCafes = async () => {
+  try {
+    const { data } = await axios.get('/api/cafes/')
+    cafes.value = data
+  } catch (err) {
+    console.error('Ошибка загрузки заведений:', err)
+  }
+}
+
+const isValidLatinCharacters = (value) => /^[a-zA-Z0-9_]+$/.test(value)
+
+const openCreateForm = () => {
+  form.value = emptyForm()
+  modalError.value = ''
+  showForm.value = true
+}
+
+const editUser = (user) => {
+  form.value = {
+    id: user.id,
+    username: user.username || '',
+    email: user.email || '',
+    phone_number: user.phone_number || '',
+    password: '',
+    role_input: user.role || 'assistant',
+    cafe: user.cafe ? user.cafe.id : '',
+  }
+  modalError.value = ''
+  showForm.value = true
+}
+
+const closeForm = () => {
+  showForm.value = false
+  form.value = emptyForm()
+  modalError.value = ''
+}
+
+const handlePhoneFocus = () => {
+  if (!form.value.phone_number) {
+    form.value.phone_number = '+7 '
+  }
+}
+
+const saveUser = async () => {
+  saving.value = true
+  modalError.value = ''
+  try {
+    const data = { ...form.value }
+
+    if (data.phone_number) {
+      data.phone_number = data.phone_number.replace(/\s/g, '')
+    }
+
+    if (!isValidLatinCharacters(data.username)) {
+      modalError.value = 'Логин должен содержать только латинские буквы, цифры и знак подчёркивания'
+      saving.value = false
+      return
+    }
+
+    if (!form.value.id) {
+      if (!data.password) {
+        modalError.value = 'Пароль обязателен для нового пользователя'
+        saving.value = false
+        return
+      }
+      if (!isValidLatinCharacters(data.password)) {
+        modalError.value = 'Пароль должен содержать только латинские буквы, цифры и знак подчёркивания'
+        saving.value = false
+        return
+      }
+    } else if (data.password && !isValidLatinCharacters(data.password)) {
+      modalError.value = 'Пароль должен содержать только латинские буквы, цифры и знак подчёркивания'
+      saving.value = false
+      return
+    }
+
+    delete data.id
+    if (form.value.id && !data.password) {
+      delete data.password
+    }
+    if (data.role_input === 'superadmin') {
+      delete data.cafe
+    }
+
+    if (form.value.id) {
+      await axios.put(`/api/users/${form.value.id}/update/`, data)
+      notify('Пользователь обновлён')
+    } else {
+      await axios.post('/api/users/create/', data)
+      notify('Пользователь создан')
+    }
+
+    await fetchUsers()
+    closeForm()
+  } catch (err) {
+    const resp = err.response?.data
+    if (resp && typeof resp === 'object') {
+      const messages = []
+      for (const field in resp) {
+        if (Array.isArray(resp[field])) {
+          messages.push(...resp[field])
+        } else {
+          messages.push(resp[field])
+        }
+      }
+      modalError.value = messages.join(', ') || 'Ошибка при сохранении пользователя'
+    } else {
+      modalError.value = 'Ошибка при сохранении пользователя'
+    }
+  } finally {
+    saving.value = false
+  }
+}
+
+const confirmDeleteUser = (user) => {
+  userToDelete.value = user
+}
+
+const performDeleteUser = async () => {
+  if (!userToDelete.value) return
+  saving.value = true
+  pageError.value = ''
+  try {
+    const name = userToDelete.value.username
+    await axios.delete(`/api/users/${userToDelete.value.id}/`)
+    userToDelete.value = null
+    await fetchUsers()
+    notify(`Пользователь «${name}» удалён`)
+  } catch (err) {
+    pageError.value = err.response?.data?.error || 'Ошибка удаления пользователя'
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([fetchUsers(), fetchCafes()])
+})
 </script>
 
 <style scoped>
-.users-container {
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px;
-}
-
-.user-group {
-    margin-bottom: 30px;
-    background: #f8f9fa;
-    border-radius: 12px;
-    padding: 20px;
-}
-
-.group-title {
-    color: #333;
-    font-size: 20px;
-    margin-bottom: 20px;
-    padding-bottom: 10px;
-    border-bottom: 2px solid #e9ecef;
-}
-
-.users-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 20px;
-}
-
-.user-card {
-    background: white;
-    border-radius: 8px;
-    padding: 20px;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    transition: transform 0.2s;
-}
-
-.user-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-}
-
-.user-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 15px;
-}
-
-.user-info {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.user-info h3 {
-    margin: 0;
-    font-size: 18px;
-    color: #333;
-}
-
-.role-badge {
-    padding: 4px 8px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: bold;
-    display: inline-block;
-}
-
-.role-badge.superadmin {
-    background-color: #9C27B0;
-    color: white;
-}
-
-.role-badge.admin {
-    background-color: #2196F3;
-    color: white;
-}
-
-.role-badge.assistant {
-    background-color: #FFC107;
-    color: black;
-}
-
-.user-actions {
-    display: flex;
-    gap: 8px;
-}
-
-.action-button {
-    padding: 8px;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: background-color 0.2s;
-}
-
-.action-button.edit {
-    background-color: #2196F3;
-    color: white;
-}
-
-.action-button.delete {
-    background-color: #F44336;
-    color: white;
-}
-
-.user-details {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.user-details p {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    color: #666;
-}
-
-.user-details i {
-    color: #4CAF50;
-}
-
-/* Мобильные стили */
-@media (max-width: 768px) {
-    .users-container {
-        padding: 10px;
-    }
-
-    .user-group {
-        padding: 15px;
-        margin-bottom: 20px;
-    }
-
-    .group-title {
-        font-size: 18px;
-        margin-bottom: 15px;
-    }
-
-    .users-grid {
-        grid-template-columns: 1fr;
-        gap: 15px;
-    }
-
-    .user-card {
-        padding: 15px;
-    }
-
-    .user-header {
-        flex-direction: column;
-        gap: 10px;
-    }
-
-    .user-info h3 {
-        font-size: 16px;
-    }
-
-    .user-actions {
-        width: 100%;
-        justify-content: flex-end;
-    }
-
-    .action-button {
-        padding: 6px;
-    }
-
-    .user-details p {
-        font-size: 14px;
-    }
-}
-
-@media (max-width: 480px) {
-    .user-group {
-        padding: 12px;
-    }
-
-    .group-title {
-        font-size: 16px;
-    }
-
-    .user-card {
-        padding: 12px;
-    }
-
-    .user-info h3 {
-        font-size: 15px;
-    }
-
-    .role-badge {
-        font-size: 11px;
-        padding: 3px 6px;
-    }
-
-    .user-details p {
-        font-size: 13px;
-    }
-
-    .action-button {
-        padding: 5px;
-    }
+.management-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
 }
 
 .page-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 30px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
 }
 
-.create-button {
-    background-color: #4CAF50;
-    color: white;
-    padding: 10px 20px;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-    transition: background-color 0.2s;
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
 }
 
-.create-button:hover {
-    background-color: #388E3C;
+.page-heading {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin: 0;
 }
 
-.modal-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: rgba(0,0,0,0.5);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 1000;
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(79, 70, 229, 0.12));
+  color: var(--accent-text, var(--accent));
+  font-size: 0.8rem;
+  font-weight: 700;
 }
 
-.modal-content {
-    background: white;
-    padding: 20px;
-    border-radius: 8px;
-    width: 90%;
-    max-width: 500px;
+.page-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
 }
 
-.user-form {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+.btn-primary,
+.btn-outline,
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.95rem;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.16s ease;
 }
 
-.form-group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+.btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
 }
 
-.form-group label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: #666;
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover, var(--accent));
+  transform: translateY(-1px);
 }
 
-.form-group input,
-.form-group select {
-    padding: 10px;
-    border: 2px solid #ddd;
-    border-radius: 6px;
-    font-size: 16px;
+.btn-outline {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong, var(--border-color));
 }
 
-.form-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: flex-end;
+.btn-outline:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
 }
 
-.submit-button,
-.cancel-button {
-    padding: 10px 20px;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
+.btn-danger {
+  background: var(--danger, #dc2626);
+  color: #ffffff;
+  border: 1px solid transparent;
 }
 
-.submit-button {
-    background-color: #4CAF50;
-    color: white;
+.btn-primary:disabled,
+.btn-outline:disabled,
+.btn-danger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
-.cancel-button {
-    background-color: #9e9e9e;
-    color: white;
+/* Тулбар */
+.toolbar-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.95rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 12px);
+  box-shadow: var(--shadow-sm);
 }
 
-.error {
-    color: #F44336;
-    padding: 10px;
-    margin-top: 10px;
-    background-color: #ffebee;
-    border-radius: 4px;
+.search-field {
+  flex: 1;
+  min-width: 230px;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.75rem;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text-muted);
 }
 
-.group-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    cursor: pointer;
-    padding: 10px;
-    border-radius: 8px;
-    transition: background-color 0.2s;
+.search-field:focus-within {
+  border-color: var(--accent);
 }
 
-.group-header:hover {
-    background-color: #e9ecef;
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  outline: none;
 }
 
-.toggle-button {
-    background: none;
-    border: none;
-    color: #666;
-    cursor: pointer;
-    padding: 8px;
-    border-radius: 50%;
-    transition: all 0.2s;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+.clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
 }
 
-.toggle-button:hover {
-    background-color: #dee2e6;
-    color: #333;
+.modern-select {
+  padding: 0.48rem 0.8rem;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-strong, var(--border-color));
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-size: 0.86rem;
 }
 
-.toggle-button i {
-    transition: transform 0.2s;
+.filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
 }
 
-.toggle-button.collapsed i {
-    transform: rotate(-90deg);
+.pill-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  padding: 0.4rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.users-grid {
-    transition: all 0.3s ease;
-    overflow: hidden;
+.pill-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
 }
 
-/* Мобильные стили */
-@media (max-width: 768px) {
-    .group-header {
-        padding: 8px;
-    }
-
-    .toggle-button {
-        padding: 6px;
-    }
+/* Состояния */
+.state-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 2.25rem 1.25rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 12px);
+  color: var(--text-muted);
 }
 
-@media (max-width: 480px) {
-    .group-header {
-        padding: 6px;
-    }
-
-    .toggle-button {
-        padding: 5px;
-    }
+.state-box.error {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger-text);
+  padding: 0.9rem 1.1rem;
+  justify-content: flex-start;
 }
 
-.form-text {
-    color: #666;
-    font-size: 0.8rem;
-    margin-top: 4px;
-    display: block;
+/* Таблица */
+.table-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 12px);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
-</style> 
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.data-table th {
+  text-align: left;
+  padding: 0.78rem 1rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: var(--bg-surface-2);
+  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 0.82rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.data-row:hover {
+  background: var(--bg-hover, var(--bg-surface-2));
+}
+
+.text-right {
+  text-align: right !important;
+}
+
+.user-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 190px;
+}
+
+.user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+
+.user-avatar.superadmin {
+  background: rgba(139, 92, 246, 0.16);
+  color: #7c3aed;
+}
+
+.user-avatar.admin {
+  background: var(--accent-soft, rgba(79, 70, 229, 0.15));
+  color: var(--accent-text, var(--accent));
+}
+
+.user-avatar.assistant {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.user-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.cell-primary {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cell-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.cell-mono {
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.role-pill.superadmin {
+  background: rgba(139, 92, 246, 0.16);
+  color: #7c3aed;
+}
+
+.role-pill.admin {
+  background: var(--accent-soft, rgba(79, 70, 229, 0.14));
+  color: var(--accent-text, var(--accent));
+}
+
+.role-pill.assistant {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.venue-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.venue-link i {
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+
+.venue-link:hover {
+  color: var(--accent-text, var(--accent));
+  text-decoration: underline;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  transition: transform 0.15s ease;
+}
+
+.icon-btn:hover {
+  transform: translateY(-1px);
+}
+
+.icon-btn.warning {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.icon-btn.danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+/* Модалки */
+.mgmt-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 2100;
+}
+
+.mgmt-modal-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+
+.mgmt-modal-card.sm {
+  max-width: 420px;
+}
+
+.mgmt-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+}
+
+.mgmt-modal-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.mgmt-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.mgmt-modal-close:hover {
+  background: var(--border-color);
+  color: var(--text-primary);
+}
+
+.mgmt-modal-body {
+  padding: 1.25rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.field.full-span {
+  grid-column: 1 / -1;
+}
+
+.field label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.field input,
+.field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.56rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, var(--border-color));
+  background: var(--bg-input, var(--bg-surface-2));
+  color: var(--text-primary);
+  font-size: 0.9rem;
+}
+
+.field input:focus,
+.field select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.field-hint {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.modal-error-box {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 0.85rem;
+}
+
+.confirm-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mgmt-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  padding-top: 0.4rem;
+}
+
+.toast-success {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.75rem 1.15rem;
+  border-radius: 10px;
+  background: var(--success, #16a34a);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(0, 0, 0, 0.2));
+  z-index: 2200;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: all 0.25s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -87,9 +87,9 @@
         <div class="nav-divider"></div>
         <div v-show="!isCollapsed || mobileOpen" class="nav-group-label">Управление</div>
 
-        <router-link to="/cafes" class="side-link" :title="isCollapsed ? 'Кафе' : ''" @click="mobileOpen = false">
+        <router-link to="/cafes" class="side-link" :title="isCollapsed ? 'Заведения' : ''" @click="mobileOpen = false">
           <i class="fas fa-store"></i>
-          <span v-show="!isCollapsed || mobileOpen">Кафе</span>
+          <span v-show="!isCollapsed || mobileOpen">Заведения</span>
         </router-link>
 
         <router-link to="/users" class="side-link" :title="isCollapsed ? 'Пользователи' : ''" @click="mobileOpen = false">
