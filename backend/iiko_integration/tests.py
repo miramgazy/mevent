@@ -848,3 +848,66 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]['id'], 'tg-sleep-uuid-1234')
         self.assertIn('(офлайн)', groups[0]['name'])
+
+    def test_booking_persists_full_iiko_metadata_fields(self):
+        payload = _sample_banquet_webhook(reserve_id='res-full-meta-1')
+        payload[0]['eventInfo']['externalNumber'] = 'BNQ-77'
+        payload[0]['eventInfo']['reserve']['shouldRemind'] = True
+        payload[0]['eventInfo']['reserve']['guestsComingTime'] = '2026-06-20 19:15:00.000'
+        payload[0]['eventInfo']['reserve']['cancelReason'] = ''
+
+        webhook_url = f'/api/iiko/webhook/{self.config.webhook_token}/'
+        res = self.client.post(
+            webhook_url,
+            payload,
+            format='json',
+            HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        booking = BanquetBooking.objects.get(external_id='res-full-meta-1')
+        self.assertEqual(booking.section_name, 'Банкетный зал')
+        self.assertEqual(booking.table_info, 'Стол 1')
+        self.assertEqual(booking.table_ids, ['table-1'])
+        self.assertEqual(booking.external_number, 'BNQ-77')
+        self.assertEqual(booking.iiko_status, 'Confirmed')
+        self.assertTrue(booking.should_remind)
+        self.assertIsNotNone(booking.guests_coming_time)
+        self.assertEqual(booking.iiko_raw_data.get('id'), 'res-full-meta-1')
+
+        self.client.force_authenticate(user=self.superadmin)
+        list_res = self.client.get('/api/bookings/')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        row = [b for b in list_res.data if b['external_id'] == 'res-full-meta-1'][0]
+        self.assertEqual(row['section_name'], 'Банкетный зал')
+        self.assertEqual(row['table_info'], 'Стол 1')
+        self.assertEqual(row['external_number'], 'BNQ-77')
+        self.assertEqual(row['iiko_status'], 'Confirmed')
+
+    @patch('iiko_integration.views.sync_iiko_reserves_task.delay')
+    def test_manual_sync_endpoint_accepts_and_validates_custom_date_range(self, mock_delay):
+        mock_delay.return_value.id = 'task-uuid-custom-1'
+        self.client.force_authenticate(user=self.manager)
+        url = f'/api/iiko/cafes/{self.cafe.id}/sync/'
+
+        # Некорректный порядок дат
+        res_bad = self.client.post(url, {'date_from': '2026-12-20', 'date_to': '2026-12-10'}, format='json')
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Слишком большой диапазон (> 366 дней)
+        res_too_long = self.client.post(url, {'date_from': '2026-01-01', 'date_to': '2028-01-01'}, format='json')
+        self.assertEqual(res_too_long.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Валидный диапазон
+        res_ok = self.client.post(url, {'date_from': '2026-12-01', 'date_to': '2026-12-31'}, format='json')
+        self.assertEqual(res_ok.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(res_ok.data['date_from'], '2026-12-01')
+        self.assertEqual(res_ok.data['date_to'], '2026-12-31')
+        mock_delay.assert_called_once_with(
+            self.cafe.id,
+            days_ahead=None,
+            days_back=None,
+            trigger='manual',
+            date_from='2026-12-01',
+            date_to='2026-12-31',
+        )

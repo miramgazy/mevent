@@ -300,7 +300,7 @@
             type="button"
             class="iiko-btn success"
             :disabled="syncing"
-            @click="handleSync"
+            @click="openSyncModal"
           >
             <i :class="syncing ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
             {{ syncing ? 'Запуск...' : 'Синхронизировать сейчас' }}
@@ -357,15 +357,28 @@
         {{ errorMessage || meta.last_error }}
       </div>
     </div>
+
+    <IikoManualSyncModal
+      :show="showSyncModal"
+      :cafe-id="cafeId"
+      :cafe-name="modelValue.iiko_organization_name || ''"
+      :before-sync="saveConfigBeforeSync"
+      @close="showSyncModal = false"
+      @synced="onManualSynced"
+    />
   </div>
 </template>
 
 <script>
 import { ref, computed, watch } from 'vue'
 import { iikoApi } from './iikoApi'
+import IikoManualSyncModal from './IikoManualSyncModal.vue'
 
 export default {
   name: 'IikoConfigSection',
+  components: {
+    IikoManualSyncModal,
+  },
   props: {
     cafeId: {
       type: Number,
@@ -406,6 +419,7 @@ export default {
     const loadingOrgResources = ref(false)
     const registeringWebhook = ref(false)
     const syncing = ref(false)
+    const showSyncModal = ref(false)
     const discoverStatus = ref('')
     const discoverWarning = ref(false)
     const discoverError = ref('')
@@ -750,21 +764,21 @@ export default {
       }
     }
 
-    const handleSync = async () => {
+    const openSyncModal = () => {
       if (!props.cafeId) return
-      syncing.value = true
       statusMessage.value = ''
       errorMessage.value = ''
-      try {
-        await iikoApi.saveConfig(props.cafeId, props.modelValue)
-        const res = await iikoApi.triggerSync(props.cafeId)
-        statusMessage.value = res.message || 'Синхронизация запущена в фоне.'
-        emit('config-saved')
-      } catch (err) {
-        errorMessage.value = extractApiError(err, 'Не удалось запустить синхронизацию')
-      } finally {
-        syncing.value = false
-      }
+      showSyncModal.value = true
+    }
+
+    const saveConfigBeforeSync = async () => {
+      if (!props.cafeId) return
+      await iikoApi.saveConfig(props.cafeId, props.modelValue)
+    }
+
+    const onManualSynced = (res) => {
+      statusMessage.value = res?.message || 'Синхронизация запущена в фоне.'
+      emit('config-saved')
     }
 
     const copyWebhookUrl = async () => {
@@ -819,6 +833,7 @@ export default {
       loadingOrgResources,
       registeringWebhook,
       syncing,
+      showSyncModal,
       discoverStatus,
       discoverWarning,
       discoverError,
@@ -837,7 +852,9 @@ export default {
       clearAllSections,
       handleDiscover,
       handleRegisterWebhook,
-      handleSync,
+      openSyncModal,
+      saveConfigBeforeSync,
+      onManualSynced,
       copyWebhookUrl,
       toggleEvents,
       formatDateTime,

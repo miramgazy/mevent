@@ -210,7 +210,9 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
         model = BanquetBooking
         fields = [
             'id', 'cafe', 'cafe_data', 'hall', 'hall_data', 'assistant', 'assistant_name',
-            'source', 'external_id', 'hall_info', 'can_edit',
+            'source', 'external_id', 'external_number', 'hall_info', 'section_name',
+            'table_info', 'table_ids', 'iiko_status', 'cancel_reason',
+            'guests_coming_time', 'should_remind', 'can_edit',
             'client_name', 'client_phone', 'client_email',
             'date', 'time', 'duration_hours', 'number_of_people',
             'price_per_visitor', 'total_price', 'discount_type', 'discount', 'total_price_with_discount', 'final_price', 'prepayment',
@@ -219,7 +221,9 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
             'prepayment_history', 'items',
         ]
         read_only_fields = [
-            'id', 'source', 'external_id', 'can_edit', 'hall_data', 'created_at', 'modified_at',
+            'id', 'source', 'external_id', 'external_number', 'table_ids',
+            'iiko_status', 'cancel_reason', 'guests_coming_time', 'should_remind',
+            'can_edit', 'hall_data', 'created_at', 'modified_at',
             'total_price', 'total_price_with_discount', 'final_price', 'remaining_payment',
             'assistant_name', 'prepayment_history', 'items',
         ]

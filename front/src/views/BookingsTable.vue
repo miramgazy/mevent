@@ -31,6 +31,17 @@
         />
 
         <button
+          v-if="(isAdmin || isSuperAdmin) && activeIikoCafe"
+          type="button"
+          class="btn-outline accent"
+          @click="showManualSyncModal = true"
+          :title="`Ручная синхронизация банкетов и резервов из iikoCloud (${activeIikoCafe.name})`"
+        >
+          <i class="fas fa-sync-alt"></i>
+          <span>Синхронизировать с iiko</span>
+        </button>
+
+        <button
           v-if="filteredData.length"
           type="button"
           class="btn-outline success"
@@ -220,14 +231,42 @@
                         iiko
                       </span>
                     </div>
-                    <div v-if="row.original.hall_data" class="table-hall-pill">
-                      <span class="table-hall-dot" :style="{ backgroundColor: row.original.hall_data.color }"></span>
-                      <span>{{ row.original.hall_data.name }}</span>
+                    <div v-if="row.original.external_number" class="cell-sub">
+                      № {{ row.original.external_number }}
                     </div>
-                    <div v-else-if="row.original.hall_info" class="cell-sub">{{ row.original.hall_info }}</div>
                     <div v-if="row.original.items && row.original.items.length" class="cell-sub items-hint">
                       <i class="fas fa-utensils"></i> Блюд: {{ row.original.items.length }}
                     </div>
+                  </template>
+
+                  <!-- Объединённая колонка: Зал / Столы -->
+                  <template v-else-if="cell.column.id === 'hall_tables'">
+                    <div class="hall-tables-cell">
+                      <div v-if="row.original.hall_data" class="table-hall-pill">
+                        <span class="table-hall-dot" :style="{ backgroundColor: row.original.hall_data.color }"></span>
+                        <span>{{ row.original.hall_data.name }}</span>
+                      </div>
+                      <div v-else-if="row.original.section_name" class="cell-primary">
+                        {{ row.original.section_name }}
+                      </div>
+                      <div v-else-if="row.original.hall_info" class="cell-primary">
+                        {{ row.original.hall_info }}
+                      </div>
+                      <div v-if="row.original.table_info" class="cell-sub table-num-line">
+                        <i class="fas fa-chair"></i>
+                        <span>{{ row.original.table_info }}</span>
+                      </div>
+                      <span
+                        v-if="!row.original.hall_data && !row.original.section_name && !row.original.hall_info && !row.original.table_info"
+                        class="cell-sub"
+                      >—</span>
+                    </div>
+                  </template>
+
+                  <!-- Источник -->
+                  <template v-else-if="cell.column.id === 'source'">
+                    <span v-if="row.original.source === 'iiko'" class="source-pill">iikoCloud</span>
+                    <span v-else class="cell-sub">Вручную</span>
                   </template>
 
                   <!-- Клиент -->
@@ -346,16 +385,23 @@
                   <div class="expanded-panel">
                     <div class="expanded-grid">
                       <div>
+                        <span class="detail-label">Зал</span>
+                        <p>{{ row.original.hall_data?.name || row.original.section_name || row.original.hall_info || 'Не указан' }}</p>
+                      </div>
+                      <div>
+                        <span class="detail-label">Стол(ы)</span>
+                        <p>{{ row.original.table_info || 'Не указаны' }}</p>
+                      </div>
+                      <div>
                         <span class="detail-label">Email</span>
                         <p>{{ row.original.client_email || 'Не указан' }}</p>
                       </div>
                       <div>
-                        <span class="detail-label">Зал / Столы</span>
-                        <p>{{ row.original.hall_info || 'Не указан' }}</p>
-                      </div>
-                      <div>
                         <span class="detail-label">Автор / Источник</span>
-                        <p>{{ row.original.assistant_name || 'Не указан' }}</p>
+                        <p>
+                          {{ row.original.assistant_name || (row.original.source === 'iiko' ? 'iikoCloud' : 'Не указан') }}
+                          <template v-if="row.original.external_number"> · № {{ row.original.external_number }}</template>
+                        </p>
                       </div>
                       <div>
                         <span class="detail-label">Скидка</span>
@@ -366,6 +412,22 @@
                               : formatPrice(row.original.discount)
                           }}
                         </p>
+                      </div>
+                      <div v-if="row.original.iiko_status">
+                        <span class="detail-label">Статус в iiko</span>
+                        <p>{{ row.original.iiko_status }}</p>
+                      </div>
+                      <div v-if="row.original.guests_coming_time">
+                        <span class="detail-label">Время прихода гостей</span>
+                        <p>{{ formatDateTime(row.original.guests_coming_time) }}</p>
+                      </div>
+                      <div v-if="row.original.cancel_reason">
+                        <span class="detail-label">Причина отмены</span>
+                        <p>{{ row.original.cancel_reason }}</p>
+                      </div>
+                      <div v-if="row.original.source === 'iiko'">
+                        <span class="detail-label">Напоминание iiko</span>
+                        <p>{{ row.original.should_remind ? 'Да' : 'Нет' }}</p>
                       </div>
                       <div class="comment-span">
                         <span class="detail-label">Комментарий</span>
@@ -471,6 +533,14 @@
       @success="onPrepaymentSuccess"
     />
 
+    <IikoManualSyncModal
+      :show="showManualSyncModal"
+      :cafe-id="activeIikoCafe ? activeIikoCafe.id : null"
+      :cafe-name="activeIikoCafe ? activeIikoCafe.name : ''"
+      @close="showManualSyncModal = false"
+      @synced="onManualSyncTriggered"
+    />
+
     <div v-if="showSuccessMessage" class="toast-success">
       <i class="fas fa-check-circle"></i>
       <span>{{ successMessage }}</span>
@@ -496,6 +566,7 @@ import PhoneActions from '../components/PhoneActions.vue'
 import PrepaymentModal from '../components/PrepaymentModal.vue'
 import BookingItemsBlock from '../modules/iiko/BookingItemsBlock.vue'
 import IikoEditPolicyToggle from '../modules/iiko/IikoEditPolicyToggle.vue'
+import IikoManualSyncModal from '../modules/iiko/IikoManualSyncModal.vue'
 
 const bookings = ref([])
 const cafes = ref([])
@@ -524,6 +595,7 @@ const bookingToDelete = ref(null)
 const showCancelConfirmModal = ref(false)
 const bookingToCancel = ref(null)
 const showPrepaymentModal = ref(false)
+const showManualSyncModal = ref(false)
 const prepaymentBooking = ref(null)
 const prepaymentLoading = ref(false)
 const prepaymentError = ref('')
@@ -541,6 +613,12 @@ const statusOptions = [
 const sorting = ref([{ id: 'date', desc: false }])
 const expanded = ref({})
 const columnVisibility = ref({
+  source: false,
+  iiko_status: false,
+  external_number: false,
+  guests_coming_time: false,
+  cancel_reason: false,
+  client_comment: false,
   client_email: false,
   price_per_visitor: false,
   total_price: false,
@@ -551,9 +629,12 @@ const columnVisibility = ref({
 
 const activeIikoCafe = computed(() => {
   if (isSuperAdmin.value) {
-    if (selectedCafeId.value === null) return null
-    const cafe = cafes.value.find((c) => c.id === selectedCafeId.value)
-    return cafe && cafe.iiko_enabled ? cafe : null
+    if (selectedCafeId.value !== null) {
+      const cafe = cafes.value.find((c) => c.id === selectedCafeId.value)
+      return cafe && cafe.iiko_enabled ? cafe : null
+    }
+    const enabledCafes = cafes.value.filter((c) => c.iiko_enabled)
+    return enabledCafes.length === 1 ? enabledCafes[0] : null
   }
   const ownCafe = cafes.value[0]
   return ownCafe && ownCafe.iiko_enabled ? ownCafe : null
@@ -601,6 +682,11 @@ const filteredData = computed(() => {
         b.client_phone,
         b.client_email,
         b.hall_info,
+        b.section_name,
+        b.table_info,
+        b.external_number,
+        b.client_comment,
+        b.iiko_status,
         b.hall_data?.name,
         b.cafe?.name,
       ]
@@ -640,6 +726,51 @@ const columns = [
     accessorKey: 'event_name',
     header: 'Мероприятие',
     meta: { label: 'Мероприятие' },
+  },
+  {
+    id: 'hall_tables',
+    accessorFn: (row) =>
+      [row.hall_data?.name || row.section_name || row.hall_info || '', row.table_info || '']
+        .filter(Boolean)
+        .join(' '),
+    header: 'Зал / Столы',
+    meta: { label: 'Зал / Столы' },
+  },
+  {
+    id: 'source',
+    accessorKey: 'source',
+    header: 'Источник',
+    meta: { label: 'Источник' },
+  },
+  {
+    id: 'iiko_status',
+    accessorKey: 'iiko_status',
+    header: 'Статус iiko',
+    meta: { label: 'Статус в iiko' },
+  },
+  {
+    id: 'external_number',
+    accessorKey: 'external_number',
+    header: '№ в iiko',
+    meta: { label: 'Внешний номер iiko' },
+  },
+  {
+    id: 'guests_coming_time',
+    accessorKey: 'guests_coming_time',
+    header: 'Приход гостей',
+    meta: { label: 'Время прихода гостей', type: 'datetime' },
+  },
+  {
+    id: 'cancel_reason',
+    accessorKey: 'cancel_reason',
+    header: 'Причина отмены',
+    meta: { label: 'Причина отмены (iiko)' },
+  },
+  {
+    id: 'client_comment',
+    accessorKey: 'client_comment',
+    header: 'Комментарий',
+    meta: { label: 'Комментарий' },
   },
   {
     id: 'client_name',
@@ -970,6 +1101,13 @@ const onIikoEditPolicyUpdated = async (newValue) => {
   )
 }
 
+const onManualSyncTriggered = (res) => {
+  notify(res?.message || 'Синхронизация с iikoCloud запущена в фоне. Обновляем таблицу...')
+  setTimeout(() => {
+    fetchBookings()
+  }, 3500)
+}
+
 const handleError = (msg) => {
   error.value = msg
 }
@@ -981,13 +1119,18 @@ const showCopiedMessage = () => {
 const exportToExcel = () => {
   const rows = table.getSortedRowModel().rows.map((r) => {
     const b = r.original
+    const itemsSummary = (b.items || [])
+      .map((it) => `${it.name} x${Number(it.quantity || 1)}`)
+      .join('; ')
     return {
       Дата: formatDate(b.date),
       Время: formatTime(b.time),
       'Длит. (ч)': b.duration_hours || 0,
       Мероприятие: b.event_name || '',
       Источник: b.source === 'iiko' ? 'iikoCloud' : 'Вручную',
-      'Зал / Столы': b.hall_info || '',
+      '№ в iiko': b.external_number || '',
+      Зал: b.hall_data?.name || b.section_name || b.hall_info || '',
+      Столы: b.table_info || '',
       Клиент: b.client_name || '',
       Телефон: b.client_phone || '',
       Email: b.client_email || '',
@@ -999,6 +1142,11 @@ const exportToExcel = () => {
       Предоплата: Number(b.prepayment) || 0,
       Остаток: Number(b.remaining_payment) || 0,
       Статус: statusLabel(b.event_status),
+      'Статус iiko': b.iiko_status || '',
+      'Приход гостей': b.guests_coming_time ? formatDateTime(b.guests_coming_time) : '',
+      'Причина отмены': b.cancel_reason || '',
+      Комментарий: b.client_comment || '',
+      'Блюда (предзаказ)': itemsSummary,
       Автор: b.assistant_name || '',
     }
   })
@@ -1111,6 +1259,30 @@ onBeforeUnmount(() => {
   color: var(--success-text);
   border-color: var(--success);
   background: var(--success-soft);
+}
+
+.btn-outline.accent {
+  color: var(--accent-text, var(--accent));
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(79, 70, 229, 0.08));
+}
+
+.hall-tables-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 110px;
+}
+
+.table-num-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.table-num-line i {
+  font-size: 0.72rem;
+  opacity: 0.75;
 }
 
 /* KPI Strip */

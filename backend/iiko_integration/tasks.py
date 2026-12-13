@@ -95,20 +95,26 @@ def sync_iiko_reserves_task(
     days_ahead: int | None = None,
     days_back: int | None = None,
     trigger: str = 'manual',
+    date_from: str | None = None,
+    date_to: str | None = None,
 ):
     config = IikoOrganizationConfig.objects.select_related('cafe').filter(cafe_id=cafe_id, is_enabled=True).first()
     if not config:
         return {'status': 'disabled'}
 
-    effective_ahead = int(days_ahead if days_ahead is not None else (config.sync_days_ahead or 90))
-    effective_back = int(days_back if days_back is not None else (config.sync_days_back or 1))
+    if date_from and date_to:
+        date_from_str = f"{str(date_from).strip()[:10]} 00:00:00.000"
+        date_to_str = f"{str(date_to).strip()[:10]} 23:59:59.000"
+    else:
+        effective_ahead = int(days_ahead if days_ahead is not None else (config.sync_days_ahead or 90))
+        effective_back = int(days_back if days_back is not None else (config.sync_days_back or 1))
 
-    now = timezone.localtime(timezone.now())
-    date_from = (now - timedelta(days=effective_back)).strftime('%Y-%m-%d 00:00:00.000')
-    date_to = (now + timedelta(days=effective_ahead)).strftime('%Y-%m-%d 23:59:59.000')
+        now = timezone.localtime(timezone.now())
+        date_from_str = (now - timedelta(days=effective_back)).strftime('%Y-%m-%d 00:00:00.000')
+        date_to_str = (now + timedelta(days=effective_ahead)).strftime('%Y-%m-%d 23:59:59.000')
 
     try:
-        return sync_upcoming_reserves_for_cafe(config, date_from, date_to, trigger=trigger)
+        return sync_upcoming_reserves_for_cafe(config, date_from_str, date_to_str, trigger=trigger)
     except IikoApiError as exc:
         logger.error("Failed to sync iiko reserves for cafe %s: %s", cafe_id, exc)
         raise

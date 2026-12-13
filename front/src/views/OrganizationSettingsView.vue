@@ -452,7 +452,7 @@
               type="button"
               class="btn-accent"
               :disabled="syncingNow"
-              @click="triggerManualSync"
+              @click="openManualSyncModal"
             >
               <i :class="syncingNow ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
               <span>{{ syncingNow ? 'Запуск выгрузки...' : 'Синхронизировать сейчас' }}</span>
@@ -707,6 +707,15 @@
         </div>
       </div>
     </div>
+    <!-- ==================== MODAL: MANUAL IIKO SYNC ==================== -->
+    <IikoManualSyncModal
+      :show="showManualSyncModal"
+      :cafe-id="cafeId"
+      :cafe-name="cafe?.name || ''"
+      :before-sync="saveScheduleBeforeManualSync"
+      @close="showManualSyncModal = false"
+      @synced="onManualSyncTriggered"
+    />
   </div>
 </template>
 
@@ -716,6 +725,7 @@ import { useRoute, useRouter } from 'vue-router'
 import axios from '../plugins/axios'
 import { iikoApi } from '../modules/iiko/iikoApi'
 import IikoConfigSection from '../modules/iiko/IikoConfigSection.vue'
+import IikoManualSyncModal from '../modules/iiko/IikoManualSyncModal.vue'
 
 const COLOR_PRESETS = [
   '#4f46e5', // indigo
@@ -808,6 +818,7 @@ const scheduleForm = ref({
 
 const savingSchedule = ref(false)
 const syncingNow = ref(false)
+const showManualSyncModal = ref(false)
 const scheduleMessage = ref('')
 const scheduleError = ref('')
 
@@ -1193,28 +1204,23 @@ const fetchSyncRuns = async () => {
   }
 }
 
-const triggerManualSync = async () => {
-  syncingNow.value = true
+const openManualSyncModal = () => {
   scheduleMessage.value = ''
   scheduleError.value = ''
-  try {
-    // Сохраняем актуальные настройки перед запуском
-    const updatedSched = await iikoApi.saveSchedule(cafeId.value, scheduleForm.value)
-    applyScheduleResponse(updatedSched)
+  showManualSyncModal.value = true
+}
 
-    const res = await iikoApi.triggerSync(cafeId.value, {
-      days_ahead: scheduleForm.value.sync_days_ahead,
-      days_back: scheduleForm.value.sync_days_back,
-    })
-    scheduleMessage.value = res.message || 'Синхронизация запущена в фоне. Обновите историю через несколько секунд.'
-    setTimeout(() => {
-      fetchSyncRuns()
-    }, 3500)
-  } catch (err) {
-    scheduleError.value = err.response?.data?.error || 'Не удалось запустить синхронизацию'
-  } finally {
-    syncingNow.value = false
-  }
+const saveScheduleBeforeManualSync = async () => {
+  const updatedSched = await iikoApi.saveSchedule(cafeId.value, scheduleForm.value)
+  applyScheduleResponse(updatedSched)
+}
+
+const onManualSyncTriggered = (res) => {
+  scheduleMessage.value =
+    res?.message || 'Синхронизация запущена в фоне. Обновите историю через несколько секунд.'
+  setTimeout(() => {
+    fetchSyncRuns()
+  }, 3500)
 }
 
 // Superadmin connection tab

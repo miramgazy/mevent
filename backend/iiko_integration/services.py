@@ -48,32 +48,55 @@ def _resolve_hall_and_section(
     config: IikoOrganizationConfig,
     table_ids: list[str],
     explicit_section_id: str = '',
-) -> tuple[str, set[str]]:
+) -> tuple[str, str, str, set[str]]:
     table_id_set = {str(t) for t in (table_ids or []) if t}
     matched_sections: set[str] = set()
     if explicit_section_id:
         matched_sections.add(str(explicit_section_id))
+
     hall_parts: list[str] = []
+    section_names: list[str] = []
+    table_labels: list[str] = []
 
     for section in config.restaurant_sections_cache or []:
         sec_id = str(section.get('id') or '')
-        sec_name = section.get('name') or ''
+        sec_name = (section.get('name') or '').strip()
         matched_tables = []
         for tbl in section.get('tables', []):
             if str(tbl.get('id') or '') in table_id_set:
                 matched_sections.add(sec_id)
-                t_label = tbl.get('name') or (f"Стол {tbl.get('number')}" if tbl.get('number') is not None else '')
+                num = tbl.get('number')
+                raw_name = (tbl.get('name') or '').strip()
+                if raw_name and num is not None and str(num) not in raw_name:
+                    t_label = f"{raw_name} (№{num})"
+                elif raw_name:
+                    t_label = raw_name
+                elif num is not None:
+                    t_label = f"Стол №{num}"
+                else:
+                    t_label = ''
                 if t_label:
                     matched_tables.append(t_label)
+                    if t_label not in table_labels:
+                        table_labels.append(t_label)
         if matched_tables:
+            if sec_name and sec_name not in section_names:
+                section_names.append(sec_name)
             if sec_name:
                 hall_parts.append(f"{sec_name}: {', '.join(matched_tables)}")
             else:
                 hall_parts.append(', '.join(matched_tables))
         elif explicit_section_id and sec_id == str(explicit_section_id) and sec_name:
+            if sec_name not in section_names:
+                section_names.append(sec_name)
             hall_parts.append(sec_name)
 
-    return '; '.join(hall_parts)[:255], matched_sections
+    return (
+        '; '.join(hall_parts)[:255],
+        ', '.join(section_names)[:255],
+        ', '.join(table_labels)[:255],
+        matched_sections,
+    )
 
 
 def _resolve_mapped_hall(
@@ -212,7 +235,7 @@ def sync_reserve_payload(
         or reserve_data.get('sectionId')
         or ''
     ).strip()
-    fallback_hall_info, matched_sections = _resolve_hall_and_section(
+    fallback_hall_info, resolved_section_name, resolved_table_info, matched_sections = _resolve_hall_and_section(
         config,
         table_ids,
         explicit_section_id=explicit_section_id,
@@ -376,12 +399,51 @@ def sync_reserve_payload(
     resolved_hall_info = (
         resolved_hall.name if resolved_hall else (fallback_hall_info or (existing.hall_info if existing else ''))
     )
+    final_section_name = resolved_section_name or (existing.section_name if existing else '')
+    final_table_info = resolved_table_info or (existing.table_info if existing else '')
+
+    raw_iiko_status = str(
+        reserve_data.get('status')
+        or reserve_data.get('reserveState')
+        or (existing.iiko_status if existing else '')
+    ).strip()[:50]
+    raw_cancel_reason = str(
+        reserve_data.get('cancelReason')
+        or (existing.cancel_reason if existing else '')
+    ).strip()[:255]
+    raw_external_number = str(
+        event_info.get('externalNumber')
+        or reserve_data.get('externalNumber')
+        or ((order_data or {}).get('number') if order_data else '')
+        or (existing.external_number if existing else '')
+    ).strip()[:100]
+
+    guests_coming_dt = _parse_iiko_datetime(reserve_data.get('guestsComingTime'))
+    if guests_coming_dt is not None and timezone.is_naive(guests_coming_dt):
+        guests_coming_dt = timezone.make_aware(guests_coming_dt, timezone.get_current_timezone())
+    elif guests_coming_dt is None and existing is not None:
+        guests_coming_dt = existing.guests_coming_time
+
+    should_remind = (
+        bool(reserve_data.get('shouldRemind'))
+        if 'shouldRemind' in reserve_data
+        else (existing.should_remind if existing else False)
+    )
 
     with transaction.atomic():
         defaults = {
             'source': 'iiko',
+            'external_number': raw_external_number,
             'hall': resolved_hall,
             'hall_info': resolved_hall_info,
+            'section_name': final_section_name,
+            'table_info': final_table_info,
+            'table_ids': table_ids if table_ids else (existing.table_ids if existing else []),
+            'iiko_status': raw_iiko_status,
+            'cancel_reason': raw_cancel_reason,
+            'guests_coming_time': guests_coming_dt,
+            'should_remind': should_remind,
+            'iiko_raw_data': event_info if isinstance(event_info, dict) else {},
             'client_name': client_name,
             'client_phone': client_phone,
             'client_email': client_email,

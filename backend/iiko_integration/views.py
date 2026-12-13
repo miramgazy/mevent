@@ -1,3 +1,4 @@
+from datetime import date as date_cls
 import hmac
 import logging
 from django.shortcuts import get_object_or_404
@@ -301,6 +302,38 @@ class IikoManualSyncView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        raw_date_from = (request.data.get('date_from') or '').strip()
+        raw_date_to = (request.data.get('date_to') or '').strip()
+        date_from_iso = None
+        date_to_iso = None
+
+        if raw_date_from or raw_date_to:
+            if not raw_date_from or not raw_date_to:
+                return Response(
+                    {'error': 'Укажите обе даты периода: «Дата с» и «Дата по».'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                parsed_from = date_cls.fromisoformat(raw_date_from[:10])
+                parsed_to = date_cls.fromisoformat(raw_date_to[:10])
+            except ValueError:
+                return Response(
+                    {'error': 'Неверный формат даты. Используйте формат ГГГГ-ММ-ДД.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if parsed_to < parsed_from:
+                return Response(
+                    {'error': 'Дата окончания не может быть раньше даты начала.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if (parsed_to - parsed_from).days > 366:
+                return Response(
+                    {'error': 'Максимальный период ручной выгрузки — 366 дней.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            date_from_iso = parsed_from.isoformat()
+            date_to_iso = parsed_to.isoformat()
+
         days_ahead = request.data.get('days_ahead')
         days_back = request.data.get('days_back')
         task = sync_iiko_reserves_task.delay(
@@ -308,10 +341,15 @@ class IikoManualSyncView(APIView):
             days_ahead=int(days_ahead) if days_ahead is not None else None,
             days_back=int(days_back) if days_back is not None else None,
             trigger='manual',
+            date_from=date_from_iso,
+            date_to=date_to_iso,
         )
+        period_note = f' ({date_from_iso} — {date_to_iso})' if date_from_iso and date_to_iso else ''
         return Response({
-            'message': 'Синхронизация с iikoCloud поставлена в очередь.',
+            'message': f'Синхронизация с iikoCloud{period_note} поставлена в очередь.',
             'task_id': task.id,
+            'date_from': date_from_iso,
+            'date_to': date_to_iso,
         }, status=status.HTTP_202_ACCEPTED)
 
 

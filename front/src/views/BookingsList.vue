@@ -74,6 +74,12 @@
                         <span class="hall-dot-sm" :style="{ backgroundColor: booking.hall_data.color }"></span>
                         <span>{{ booking.hall_data.name }}</span>
                     </p>
+                    <p v-else-if="booking.section_name || booking.hall_info">
+                        <i class="fas fa-door-open"></i> {{ booking.section_name || booking.hall_info }}
+                    </p>
+                    <p v-if="booking.table_info">
+                        <i class="fas fa-chair"></i> {{ booking.table_info }}
+                    </p>
                     <PhoneActions :phone-number="booking.client_phone" @copied="showCopiedMessage" @error="handleError" />
                 </div>
 
@@ -111,9 +117,25 @@
                             <strong>Количество гостей:</strong>
                             <span>{{ booking.number_of_people }} человек</span>
                         </p>
-                        <p v-if="booking.hall_info">
-                            <strong>Зал / Столы:</strong>
-                            <span>{{ booking.hall_info }}</span>
+                        <p v-if="booking.hall_data || booking.section_name || booking.hall_info">
+                            <strong>Зал:</strong>
+                            <span>{{ booking.hall_data?.name || booking.section_name || booking.hall_info }}</span>
+                        </p>
+                        <p v-if="booking.table_info">
+                            <strong>Стол(ы):</strong>
+                            <span>{{ booking.table_info }}</span>
+                        </p>
+                        <p v-if="booking.external_number">
+                            <strong>№ в iiko:</strong>
+                            <span>{{ booking.external_number }}</span>
+                        </p>
+                        <p v-if="booking.iiko_status">
+                            <strong>Статус в iiko:</strong>
+                            <span>{{ booking.iiko_status }}</span>
+                        </p>
+                        <p v-if="booking.cancel_reason">
+                            <strong>Причина отмены:</strong>
+                            <span>{{ booking.cancel_reason }}</span>
                         </p>
                         <p>
                             <strong>Комментарий:</strong>

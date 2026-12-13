@@ -114,7 +114,16 @@ class BanquetBooking(models.Model):
 
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='manual', db_index=True)
     external_id = models.CharField(max_length=100, null=True, blank=True, db_index=True)
+    external_number = models.CharField(max_length=100, blank=True, default='', verbose_name="Внешний номер (iiko)")
     hall_info = models.CharField(max_length=255, null=True, blank=True, verbose_name="Зал / Столы")
+    section_name = models.CharField(max_length=255, blank=True, default='', verbose_name="Зал (секция iiko)")
+    table_info = models.CharField(max_length=255, blank=True, default='', verbose_name="Столы")
+    table_ids = models.JSONField(default=list, blank=True, verbose_name="ID столов iiko")
+    iiko_status = models.CharField(max_length=50, blank=True, default='', verbose_name="Статус в iiko")
+    cancel_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="Причина отмены (iiko)")
+    guests_coming_time = models.DateTimeField(null=True, blank=True, verbose_name="Время прихода гостей")
+    should_remind = models.BooleanField(default=False, verbose_name="Напоминать (iiko)")
+    iiko_raw_data = models.JSONField(default=dict, blank=True, verbose_name="Исходные данные iiko")
 
     client_name = models.CharField(max_length=255)
     client_phone = models.CharField(max_length=20, blank=True, default='')
@@ -169,6 +178,12 @@ class BanquetBooking(models.Model):
     def save(self, *args, **kwargs):
         if self.hall_id and self.hall:
             self.hall_info = self.hall.name
+        elif self.section_name and self.table_info and not self.hall_info:
+            self.hall_info = f"{self.section_name}: {self.table_info}"[:255]
+        elif self.section_name and not self.hall_info:
+            self.hall_info = self.section_name[:255]
+        elif self.table_info and not self.hall_info:
+            self.hall_info = self.table_info[:255]
 
         prepayment = Decimal(self.prepayment or 0)
         discount = Decimal(self.discount or 0)
