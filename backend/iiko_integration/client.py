@@ -376,10 +376,19 @@ class IikoCloudClient:
                 "iiko /api/1/reserve/available_restaurant_sections returned 0 tables with returnSchema=False (%s); retrying with returnSchema=True",
                 ', '.join(diag_items),
             )
-            data = _fetch(return_schema=True)
-            raw_sections = data.get('restaurantSections', []) or []
-            sections, diag_items = _parse(raw_sections)
-            total_tables = sum(len(s['tables']) for s in sections)
+            try:
+                data_schema = _fetch(return_schema=True)
+                raw_sections_schema = data_schema.get('restaurantSections', []) or []
+                sections_schema, diag_schema = _parse(raw_sections_schema)
+                if sections_schema:
+                    sections = sections_schema
+                    diag_items = diag_schema
+                    total_tables = sum(len(s['tables']) for s in sections)
+            except IikoApiError as exc:
+                logger.warning(
+                    "iiko /api/1/reserve/available_restaurant_sections with returnSchema=True failed (%s); keeping sections from returnSchema=False",
+                    exc,
+                )
 
         logger.info(
             "iiko /api/1/reserve/available_restaurant_sections returned %d section(s), %d table(s) for terminal_groups=%s: %s",
