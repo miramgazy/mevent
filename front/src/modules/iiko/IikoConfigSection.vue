@@ -712,6 +712,18 @@ export default {
       }
     }
 
+    const extractApiError = (err, fallback) => {
+      const data = err?.response?.data
+      if (typeof data === 'string' && data.trim()) return data
+      if (data && typeof data === 'object') {
+        if (data.error) return data.error
+        if (data.detail) return data.detail
+        const firstVal = Object.values(data).flat()[0]
+        if (firstVal) return String(firstVal)
+      }
+      return err?.message || fallback
+    }
+
     const handleRegisterWebhook = async () => {
       if (!props.cafeId) return
       registeringWebhook.value = true
@@ -732,7 +744,7 @@ export default {
         statusMessage.value = res.message || 'Вебхук зарегистрирован в iikoCloud.'
         emit('config-saved')
       } catch (err) {
-        errorMessage.value = err.response?.data?.error || 'Не удалось зарегистрировать вебхук'
+        errorMessage.value = extractApiError(err, 'Не удалось зарегистрировать вебхук')
       } finally {
         registeringWebhook.value = false
       }
@@ -747,8 +759,9 @@ export default {
         await iikoApi.saveConfig(props.cafeId, props.modelValue)
         const res = await iikoApi.triggerSync(props.cafeId)
         statusMessage.value = res.message || 'Синхронизация запущена в фоне.'
+        emit('config-saved')
       } catch (err) {
-        errorMessage.value = err.response?.data?.error || 'Не удалось запустить синхронизацию'
+        errorMessage.value = extractApiError(err, 'Не удалось запустить синхронизацию')
       } finally {
         syncing.value = false
       }

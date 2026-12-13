@@ -201,8 +201,35 @@
               <strong>{{ sec.sectionName }}</strong>
               <span class="sec-table-count">{{ sec.tables.length }} ст.</span>
             </div>
-            <div v-if="!sec.tables.length" class="muted-text sm-pad">
-              В этой секции iiko столы не найдены.
+            <div v-if="!sec.tables.length" class="iiko-table-row">
+              <div class="iiko-table-info">
+                <span class="muted-text">Столы из iikoCloud не получены — можно привязать весь зал целиком</span>
+                <span v-if="findMappedHallBySectionId(sec.sectionId)" class="mapped-hall-tag">
+                  <span
+                    class="hall-dot sm-dot"
+                    :style="{ backgroundColor: findMappedHallBySectionId(sec.sectionId).color }"
+                  ></span>
+                  {{ findMappedHallBySectionId(sec.sectionId).name }}
+                </span>
+              </div>
+              <button
+                v-if="findMappedHallBySectionId(sec.sectionId)"
+                type="button"
+                class="btn-outline sm"
+                @click="openEditHall(findMappedHallBySectionId(sec.sectionId))"
+              >
+                <i class="fas fa-edit"></i>
+                <span>Изменить</span>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="btn-primary sm"
+                @click="openCreateHallForIikoSection(sec)"
+              >
+                <i class="fas fa-link"></i>
+                <span>Привязать весь зал</span>
+              </button>
             </div>
             <div v-else class="iiko-tables-chips">
               <div
@@ -837,6 +864,11 @@ const findMappedHallByTableId = (tableId) => {
   return halls.value.find((h) => h.iiko_table_id === tableId) || null
 }
 
+const findMappedHallBySectionId = (sectionId) => {
+  if (!sectionId) return null
+  return halls.value.find((h) => h.iiko_section_id === sectionId && !h.iiko_table_id) || null
+}
+
 const isTableBoundToOtherHall = (tableId) => {
   const mapped = findMappedHallByTableId(tableId)
   if (!mapped) return false
@@ -973,6 +1005,22 @@ const openCreateHallForIikoTable = (sec, tbl) => {
     iiko_section_id: sec.sectionId,
     iiko_table_id: tbl.id,
     iiko_table_label: tbl.fullLabel,
+  }
+  showHallModal.value = true
+}
+
+const openCreateHallForIikoSection = (sec) => {
+  editingHall.value = null
+  hallModalError.value = ''
+  const nextColor = COLOR_PRESETS[halls.value.length % COLOR_PRESETS.length]
+  hallForm.value = {
+    name: sec.sectionName || '',
+    capacity: null,
+    color: nextColor,
+    is_active: true,
+    iiko_section_id: sec.sectionId,
+    iiko_table_id: '',
+    iiko_table_label: sec.sectionName || '',
   }
   showHallModal.value = true
 }

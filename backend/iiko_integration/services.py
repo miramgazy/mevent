@@ -1,12 +1,12 @@
 import logging
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import BanquetBooking, BookingItem, CafeHall, PrepaymentHistory
-from .client import IikoCloudClient
+from .client import IikoApiError, IikoCloudClient
 from .models import IikoNomenclatureItem, IikoOrganizationConfig, IikoSyncRun
 
 logger = logging.getLogger(__name__)
@@ -434,6 +434,60 @@ def sync_reserve_payload(
     return 'processed', 'Синхронизация выполнена успешно.', booking
 
 
+def _extract_reserve_ids_from_workload(workload: dict) -> list[str]:
+    reserve_ids: list[str] = []
+
+    def _add(rid):
+        if rid and str(rid) not in reserve_ids:
+            reserve_ids.append(str(rid))
+
+    for item in workload.get('reserves', []) or []:
+        if isinstance(item, dict):
+            _add(item.get('id'))
+
+    for sec_wl in workload.get('restaurantSectionsWorkloads', []) or []:
+        if not isinstance(sec_wl, dict):
+            continue
+        for res in sec_wl.get('reserves', []) or []:
+            if isinstance(res, dict):
+                _add(res.get('id'))
+
+    for sec_wl in workload.get('sectionsWorkload', []) or []:
+        if not isinstance(sec_wl, dict):
+            continue
+        for res in sec_wl.get('reserves', []) or []:
+            if isinstance(res, dict):
+                _add(res.get('id'))
+        for tbl_wl in sec_wl.get('tablesWorkload', []) or []:
+            if not isinstance(tbl_wl, dict):
+                continue
+            for res in tbl_wl.get('reserves', []) or []:
+                if isinstance(res, dict):
+                    _add(res.get('id'))
+
+    return reserve_ids
+
+
+def _split_date_range(date_from: str, date_to: str, max_days: int = 30) -> list[tuple[str, str]]:
+    start_dt = _parse_iiko_datetime(date_from)
+    end_dt = _parse_iiko_datetime(date_to)
+    if not start_dt or not end_dt or end_dt <= start_dt:
+        return [(date_from, date_to)]
+    if (end_dt - start_dt).days <= max_days:
+        return [(date_from, date_to)]
+
+    chunks: list[tuple[str, str]] = []
+    cursor = start_dt
+    while cursor <= end_dt:
+        chunk_end = min(cursor + timedelta(days=max_days) - timedelta(seconds=1), end_dt)
+        chunks.append((
+            cursor.strftime('%Y-%m-%d %H:%M:%S.000'),
+            chunk_end.strftime('%Y-%m-%d %H:%M:%S.000'),
+        ))
+        cursor = chunk_end + timedelta(seconds=1)
+    return chunks
+
+
 def sync_upcoming_reserves_for_cafe(
     config: IikoOrganizationConfig,
     date_from: str,
@@ -442,7 +496,7 @@ def sync_upcoming_reserves_for_cafe(
 ) -> dict:
     """
     Выгружает предстоящие банкеты/резервы по расписанию или вручную:
-    1) Обновляет номенклатуру блюд
+    1) Обновляет номенклатуру блюд (best-effort, не блокирует выгрузку банкетов при отсутствии прав)
     2) Запрашивает загрузку секций (/api/1/reserve/restaurant_sections_workload)
     3) Дотягивает детали через /api/1/reserve/status_by_id
     4) Перепроверяет через status_by_id ранее импортированные активные iiko-брони
@@ -454,6 +508,13 @@ def sync_upcoming_reserves_for_cafe(
         status='running',
         date_from=date_from,
         date_to=date_to,
+    )
+    logger.info(
+        "iiko sync started for cafe=%s trigger=%s range=[%s .. %s]",
+        config.cafe_id,
+        trigger,
+        date_from,
+        date_to,
     )
 
     try:
@@ -476,27 +537,51 @@ def sync_upcoming_reserves_for_cafe(
 
         if not section_ids:
             tg_ids = config.get_effective_terminal_group_ids()
+            if not tg_ids and config.iiko_organization_id:
+                terminal_groups = client.get_terminal_groups([config.iiko_organization_id])
+                config.terminal_groups_cache = terminal_groups
+                tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
+                config.save(update_fields=['terminal_groups_cache'])
             if tg_ids:
                 sections = client.get_available_restaurant_sections(tg_ids)
                 config.restaurant_sections_cache = sections
                 config.save(update_fields=['restaurant_sections_cache'])
                 section_ids = [s.get('id') for s in sections if s.get('id')]
 
-        nomenclature_count = sync_nomenclature_for_cafe(config) if section_ids else 0
+        if not section_ids:
+            raise IikoApiError(
+                'Не найдено ни одного зала (секции) в iikoCloud для выгрузки банкетов. '
+                'Сначала загрузите залы во вкладке «Подключение iikoCloud (API)».'
+            )
+
+        nomenclature_count = 0
+        if config.import_dishes:
+            try:
+                nomenclature_count = sync_nomenclature_for_cafe(config)
+            except IikoApiError as nom_exc:
+                logger.warning(
+                    "iiko nomenclature sync skipped for cafe=%s (continuing reserves sync): %s",
+                    config.cafe_id,
+                    nom_exc,
+                )
 
         reserve_ids: list[str] = []
-        if section_ids:
-            workload = client.get_sections_workload(section_ids, date_from, date_to)
-            for item in workload.get('reserves', []) or []:
-                rid = item.get('id')
-                if rid and str(rid) not in reserve_ids:
-                    reserve_ids.append(str(rid))
-
-            for sec_wl in workload.get('restaurantSectionsWorkloads', []) or []:
-                for res in sec_wl.get('reserves', []) or []:
-                    rid = res.get('id')
-                    if rid and str(rid) not in reserve_ids:
-                        reserve_ids.append(str(rid))
+        date_chunks = _split_date_range(date_from, date_to, max_days=30)
+        for chunk_from, chunk_to in date_chunks:
+            workload = client.get_sections_workload(section_ids, chunk_from, chunk_to)
+            chunk_ids = _extract_reserve_ids_from_workload(workload)
+            logger.info(
+                "iiko workload for cafe=%s range=[%s .. %s] sections=%d keys=%s found=%d",
+                config.cafe_id,
+                chunk_from,
+                chunk_to,
+                len(section_ids),
+                list(workload.keys()) if isinstance(workload, dict) else [],
+                len(chunk_ids),
+            )
+            for rid in chunk_ids:
+                if rid not in reserve_ids:
+                    reserve_ids.append(rid)
 
         # Собираем существующие активные iiko-заявки в этом диапазоне для сверки отмен
         start_dt = _parse_iiko_datetime(date_from)
@@ -566,6 +651,15 @@ def sync_upcoming_reserves_for_cafe(
         sync_run.finished_at = timezone.now()
         sync_run.save()
 
+        logger.info(
+            "iiko sync completed for cafe=%s: found=%d created=%d updated=%d cancelled=%d ignored=%d",
+            config.cafe_id,
+            len(reserve_ids),
+            created_count,
+            updated_count,
+            cancelled_count,
+            ignored_count,
+        )
         return {
             'found': len(reserve_ids),
             'created': created_count,
@@ -575,6 +669,7 @@ def sync_upcoming_reserves_for_cafe(
             'nomenclature_count': nomenclature_count,
         }
     except Exception as exc:
+        logger.warning("iiko sync failed for cafe=%s: %s", config.cafe_id, exc)
         sync_run.status = 'failed'
         sync_run.error_message = str(exc)
         sync_run.finished_at = timezone.now()
