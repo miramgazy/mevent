@@ -973,3 +973,223 @@ class IikoIntegrationModuleTests(APITestCase):
         booking = BanquetBooking.objects.get(external_id='res-elegant-ok-1')
         self.assertEqual(booking.section_name, 'Банкетный зал Элегант')
         self.assertEqual(booking.table_info, 'Стол 1')
+
+    @patch('iiko_integration.services.time_mod.sleep', return_value=None)
+    @patch('iiko_integration.services.IikoCloudClient.get_reserves_by_ids')
+    @patch('iiko_integration.services.IikoCloudClient.create_reserve')
+    def test_push_booking_to_iiko_and_webhook_deduplication(
+        self,
+        mock_create_reserve,
+        mock_get_by_ids,
+        _mock_sleep,
+    ):
+        self.config.terminal_group_ids = ['tg-elegant']
+        self.config.terminal_groups_cache = [{'id': 'tg-elegant', 'name': 'Основной терминал'}]
+        self.config.restaurant_section_ids = ['sec-elegant']
+        self.config.restaurant_sections_cache = [
+            {
+                'id': 'sec-elegant',
+                'terminalGroupId': 'tg-elegant',
+                'name': 'Банкетный зал Элегант',
+                'tables': [{'id': 'tbl-elegant-1', 'number': 1, 'name': 'Стол 1'}],
+            }
+        ]
+        self.config.allow_edit_imported = False
+        self.config.save()
+
+        hall = CafeHall.objects.create(
+            cafe=self.cafe,
+            name='Зал Элегант',
+            capacity=200,
+            color='#10b981',
+            iiko_section_id='sec-elegant',
+            iiko_table_id='tbl-elegant-1',
+            iiko_table_label='Банкетный зал Элегант — Стол 1',
+        )
+
+        booking = BanquetBooking.objects.create(
+            cafe=self.cafe,
+            hall=hall,
+            source='manual',
+            client_name='Асхат Сериков',
+            client_phone='87081234567',
+            client_email='askhat@example.com',
+            event_name='Свадьба',
+            date='2026-08-15',
+            time='18:00:00',
+            duration_hours=5,
+            number_of_people=120,
+            price_per_visitor=Decimal('15000.00'),
+            prepayment=Decimal('300000.00'),
+            discount_type='percent',
+            discount=Decimal('10'),
+            client_comment='Торт вынести в 21:00',
+            event_status='confirmed',
+        )
+
+        # 1) Ассистент и менеджер другого кафе не имеют доступа к push-options и push
+        options_url = f'/api/iiko/bookings/{booking.id}/push-options/'
+        push_url = f'/api/iiko/bookings/{booking.id}/push/'
+
+        self.client.force_authenticate(user=self.assistant)
+        self.assertEqual(self.client.get(options_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(push_url, {}, format='json').status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.other_manager)
+        self.assertEqual(self.client.get(options_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2) Менеджер своего кафе получает предзаполненные параметры
+        self.client.force_authenticate(user=self.manager)
+        opt_res = self.client.get(options_url)
+        self.assertEqual(opt_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(opt_res.data['configured'])
+        self.assertEqual(opt_res.data['default_terminal_group_id'], 'tg-elegant')
+        self.assertEqual(opt_res.data['default_table_ids'], ['tbl-elegant-1'])
+        self.assertEqual(opt_res.data['normalized_phone'], '+77081234567')
+        self.assertIn('Свадьба', opt_res.data['default_comment'])
+        self.assertIn('300 000', opt_res.data['default_comment'])
+
+        # 3) Отправляем заявку в iiko (сначала InProgress -> polling -> Success)
+        mock_create_reserve.return_value = {
+            'correlationId': 'corr-push-1',
+            'reserveInfo': {
+                'id': 'iiko-created-uuid-1',
+                'creationStatus': 'InProgress',
+            },
+        }
+        mock_get_by_ids.return_value = [
+            {
+                'id': 'iiko-created-uuid-1',
+                'creationStatus': 'Success',
+                'externalNumber': f'MEVENT-{booking.id}',
+                'reserve': {
+                    'id': 'iiko-created-uuid-1',
+                    'status': 'New',
+                    'tableIds': ['tbl-elegant-1'],
+                    'estimatedStartTime': '2026-08-15 18:00:00.000',
+                    'durationInMinutes': 300,
+                    'guestsCount': 120,
+                    'phone': '+77081234567',
+                    'customer': {'name': 'Асхат', 'surname': 'Сериков'},
+                    'eventType': 'Свадьба',
+                },
+            }
+        ]
+
+        push_res = self.client.post(
+            push_url,
+            {
+                'terminal_group_id': 'tg-elegant',
+                'table_ids': ['tbl-elegant-1'],
+                'comment': 'Свадьба | Предоплата 300 000 ₸',
+                'should_remind': True,
+            },
+            format='json',
+        )
+        self.assertEqual(push_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(push_res.data['reserve_id'], 'iiko-created-uuid-1')
+        self.assertEqual(push_res.data['creation_status'], 'Success')
+
+        sent_payload = mock_create_reserve.call_args.args[0]
+        self.assertEqual(sent_payload['organizationId'], self.config.iiko_organization_id)
+        self.assertEqual(sent_payload['terminalGroupId'], 'tg-elegant')
+        self.assertEqual(sent_payload['tableIds'], ['tbl-elegant-1'])
+        self.assertEqual(sent_payload['phone'], '+77081234567')
+        self.assertEqual(sent_payload['estimatedStartTime'], '2026-08-15 18:00:00.000')
+        self.assertEqual(sent_payload['durationInMinutes'], 300)
+        self.assertEqual(sent_payload['guests'], {'count': 120})
+        self.assertEqual(sent_payload['guestsCount'], 120)
+        self.assertEqual(sent_payload['customer']['name'], 'Асхат')
+        self.assertEqual(sent_payload['customer']['surname'], 'Сериков')
+
+        booking.refresh_from_db()
+        self.assertEqual(booking.external_id, 'iiko-created-uuid-1')
+        self.assertEqual(booking.source, 'manual')
+        self.assertTrue(booking.is_editable())
+        self.assertEqual(booking.section_name, 'Банкетный зал Элегант')
+        self.assertEqual(booking.table_info, 'Стол 1')
+
+        # 4) Повторная отправка той же заявки запрещена
+        dup_res = self.client.post(push_url, {'table_ids': ['tbl-elegant-1']}, format='json')
+        self.assertEqual(dup_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 5) Приход вебхука ReserveUpdate от iiko по этому же external_id не создаёт дубль и сохраняет source='manual' и финансы
+        webhook_url = f'/api/iiko/webhook/{self.config.webhook_token}/'
+        wh_payload = [
+            {
+                'eventType': 'ReserveUpdate',
+                'organizationId': self.config.iiko_organization_id,
+                'eventInfo': {
+                    'id': 'iiko-created-uuid-1',
+                    'terminalGroupId': 'tg-elegant',
+                    'isDeleted': False,
+                    'reserve': {
+                        'id': 'iiko-created-uuid-1',
+                        'status': 'Confirmed',
+                        'tableIds': ['tbl-elegant-1'],
+                        'estimatedStartTime': '2026-08-15 18:00:00.000',
+                        'durationInMinutes': 300,
+                        'guestsCount': 120,
+                        'phone': '+77081234567',
+                        'customer': {'name': 'Асхат', 'surname': 'Сериков'},
+                    },
+                },
+            }
+        ]
+        wh_res = self.client.post(
+            webhook_url,
+            wh_payload,
+            format='json',
+            HTTP_AUTHORIZATION=f'Bearer {self.config.webhook_secret}',
+        )
+        self.assertEqual(wh_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(BanquetBooking.objects.filter(cafe=self.cafe).count(), 1)
+        booking.refresh_from_db()
+        self.assertEqual(booking.source, 'manual')
+        self.assertTrue(booking.is_editable())
+        self.assertEqual(booking.iiko_status, 'Confirmed')
+        self.assertEqual(booking.prepayment, Decimal('300000.00'))
+        self.assertEqual(booking.discount, Decimal('10'))
+        self.assertEqual(booking.event_name, 'Свадьба')
+
+    @patch('iiko_integration.services.IikoCloudClient.create_reserve')
+    def test_push_booking_handles_iiko_front_error_without_saving_external_id(self, mock_create_reserve):
+        self.config.terminal_group_ids = ['tg-1']
+        self.config.save()
+
+        booking = BanquetBooking.objects.create(
+            cafe=self.cafe,
+            source='manual',
+            client_name='Тест Гость',
+            client_phone='+77001112233',
+            event_name='Юбилей',
+            date='2026-08-20',
+            time='19:00:00',
+            duration_hours=3,
+            number_of_people=20,
+            price_per_visitor=Decimal('10000.00'),
+        )
+
+        mock_create_reserve.return_value = {
+            'correlationId': 'corr-err-1',
+            'reserveInfo': {
+                'id': 'iiko-failed-uuid',
+                'creationStatus': 'Error',
+                'errorInfo': {
+                    'code': 'TableAlreadyReserved',
+                    'message': 'Выбранный стол уже занят на это время',
+                },
+            },
+        }
+
+        self.client.force_authenticate(user=self.manager)
+        res = self.client.post(
+            f'/api/iiko/bookings/{booking.id}/push/',
+            {'terminal_group_id': 'tg-1', 'table_ids': ['table-1']},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('уже занят', res.data['error'])
+
+        booking.refresh_from_db()
+        self.assertFalse(booking.external_id)

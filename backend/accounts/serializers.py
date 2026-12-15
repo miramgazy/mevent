@@ -234,6 +234,8 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
                 'id': obj.hall.id,
                 'name': obj.hall.name,
                 'color': obj.hall.color,
+                'iiko_section_id': obj.hall.iiko_section_id or '',
+                'iiko_table_id': obj.hall.iiko_table_id or '',
             }
         return None
 
@@ -249,9 +251,11 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
 
     def get_cafe_data(self, obj):
         if obj.cafe:
+            cfg = getattr(obj.cafe, 'iiko_config', None)
             return {
                 'id': obj.cafe.id,
-                'name': obj.cafe.name
+                'name': obj.cafe.name,
+                'iiko_enabled': bool(cfg and cfg.is_enabled),
             }
         return None
 

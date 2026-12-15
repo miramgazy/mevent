@@ -424,6 +424,32 @@ class IikoCloudClient:
         )
         return data.get('reserves', [])
 
+    def create_reserve(self, payload: dict) -> dict:
+        """
+        Создаёт новый резерв/банкет в iikoCloud (/api/1/reserve/create).
+        Возвращает dict с correlationId и reserveInfo.
+        """
+        data = self._post('/api/1/reserve/create', payload)
+        logger.info(
+            "iiko /api/1/reserve/create response: correlationId=%s reserve_id=%s creationStatus=%s",
+            data.get('correlationId'),
+            (data.get('reserveInfo') or {}).get('id'),
+            (data.get('reserveInfo') or {}).get('creationStatus'),
+        )
+        return data
+
+    def get_command_status(self, organization_id: str, correlation_id: str) -> dict:
+        """
+        Проверяет статус асинхронной команды в iikoCloud (/api/1/commands/status).
+        """
+        return self._post(
+            '/api/1/commands/status',
+            {
+                'organizationId': organization_id,
+                'correlationId': correlation_id,
+            },
+        )
+
     def get_nomenclature(self, organization_id: str) -> list[dict]:
         data = self._post('/api/1/nomenclature', {'organizationId': organization_id})
         return data.get('products', [])

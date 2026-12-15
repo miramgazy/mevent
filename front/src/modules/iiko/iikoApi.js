@@ -88,4 +88,19 @@ export const iikoApi = {
     })
     return data
   },
+
+  async getPushOptions(bookingId) {
+    const { data } = await axios.get(`/api/iiko/bookings/${bookingId}/push-options/`)
+    return data
+  },
+
+  async pushBookingToIiko(bookingId, payload) {
+    const { data } = await axios.post(`/api/iiko/bookings/${bookingId}/push/`, payload)
+    return data
+  },
+
+  async checkPushedBookingStatus(bookingId) {
+    const { data } = await axios.post(`/api/iiko/bookings/${bookingId}/check-status/`)
+    return data
+  },
 }

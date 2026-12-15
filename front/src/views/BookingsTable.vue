@@ -230,6 +230,16 @@
                         <i v-if="row.original.can_edit === false" class="fas fa-lock"></i>
                         iiko
                       </span>
+                      <button
+                        v-else-if="row.original.external_id"
+                        type="button"
+                        class="source-pill pushed"
+                        title="Отправлено в iikoCloud — нажмите, чтобы проверить статус"
+                        @click.stop="openPushToIikoModal(row.original)"
+                      >
+                        <i class="fas fa-cloud-upload-alt"></i>
+                        В iiko
+                      </button>
                     </div>
                     <div v-if="row.original.external_number" class="cell-sub">
                       № {{ row.original.external_number }}
@@ -266,6 +276,7 @@
                   <!-- Источник -->
                   <template v-else-if="cell.column.id === 'source'">
                     <span v-if="row.original.source === 'iiko'" class="source-pill">iikoCloud</span>
+                    <span v-else-if="row.original.external_id" class="source-pill pushed">Отправлено в iiko</span>
                     <span v-else class="cell-sub">Вручную</span>
                   </template>
 
@@ -309,6 +320,16 @@
                   <!-- Действия -->
                   <template v-else-if="cell.column.id === 'actions'">
                     <div class="row-actions" @click.stop>
+                      <button
+                        v-if="(isAdmin || isSuperAdmin) && row.original.cafe?.iiko_enabled && !row.original.external_id && row.original.event_status !== 'cancelled'"
+                        type="button"
+                        class="icon-btn iiko-push"
+                        @click="openPushToIikoModal(row.original)"
+                        title="Отправить в iiko"
+                      >
+                        <i class="fas fa-paper-plane"></i>
+                      </button>
+
                       <template v-if="isAdmin">
                         <button
                           v-if="row.original.can_edit !== false"
@@ -541,6 +562,13 @@
       @synced="onManualSyncTriggered"
     />
 
+    <IikoPushBookingModal
+      :show="showPushModal"
+      :booking="pushBooking"
+      @close="closePushToIikoModal"
+      @pushed="onBookingPushedToIiko"
+    />
+
     <div v-if="showSuccessMessage" class="toast-success">
       <i class="fas fa-check-circle"></i>
       <span>{{ successMessage }}</span>
@@ -567,6 +595,7 @@ import PrepaymentModal from '../components/PrepaymentModal.vue'
 import BookingItemsBlock from '../modules/iiko/BookingItemsBlock.vue'
 import IikoEditPolicyToggle from '../modules/iiko/IikoEditPolicyToggle.vue'
 import IikoManualSyncModal from '../modules/iiko/IikoManualSyncModal.vue'
+import IikoPushBookingModal from '../modules/iiko/IikoPushBookingModal.vue'
 
 const bookings = ref([])
 const cafes = ref([])
@@ -596,6 +625,8 @@ const showCancelConfirmModal = ref(false)
 const bookingToCancel = ref(null)
 const showPrepaymentModal = ref(false)
 const showManualSyncModal = ref(false)
+const showPushModal = ref(false)
+const pushBooking = ref(null)
 const prepaymentBooking = ref(null)
 const prepaymentLoading = ref(false)
 const prepaymentError = ref('')
@@ -1108,6 +1139,21 @@ const onManualSyncTriggered = (res) => {
   }, 3500)
 }
 
+const openPushToIikoModal = (booking) => {
+  pushBooking.value = booking
+  showPushModal.value = true
+}
+
+const closePushToIikoModal = () => {
+  showPushModal.value = false
+  pushBooking.value = null
+}
+
+const onBookingPushedToIiko = async (res) => {
+  notify(res?.message || 'Банкет отправлен в iikoCloud')
+  await fetchBookings()
+}
+
 const handleError = (msg) => {
   error.value = msg
 }
@@ -1591,6 +1637,23 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--info-soft);
   color: var(--info-text);
+}
+
+.source-pill.pushed {
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: var(--success-soft, rgba(16, 185, 129, 0.14));
+  color: var(--success, #059669);
+  cursor: pointer;
+}
+
+.icon-btn.iiko-push {
+  background: var(--accent-soft, rgba(59, 130, 246, 0.14));
+  color: var(--accent);
+}
+
+.icon-btn.iiko-push:hover {
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .status-pill {

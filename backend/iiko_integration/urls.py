@@ -1,5 +1,8 @@
 from django.urls import path
 from .views import (
+    IikoBookingCheckStatusView,
+    IikoBookingPushOptionsView,
+    IikoBookingPushView,
     IikoCafeConfigView,
     IikoCafeScheduleView,
     IikoDiscoverView,
@@ -24,5 +27,8 @@ urlpatterns = [
     path('cafes/<int:cafe_id>/sync-runs/', IikoSyncRunsListView.as_view(), name='iiko-sync-runs'),
     path('cafes/<int:cafe_id>/events/', IikoWebhookEventsListView.as_view(), name='iiko-webhook-events'),
     path('cafes/<int:cafe_id>/edit-policy/', IikoEditPolicyView.as_view(), name='iiko-edit-policy'),
+    path('bookings/<int:booking_id>/push-options/', IikoBookingPushOptionsView.as_view(), name='iiko-booking-push-options'),
+    path('bookings/<int:booking_id>/push/', IikoBookingPushView.as_view(), name='iiko-booking-push'),
+    path('bookings/<int:booking_id>/check-status/', IikoBookingCheckStatusView.as_view(), name='iiko-booking-check-status'),
     path('webhook/<uuid:webhook_token>/', IikoWebhookReceiverView.as_view(), name='iiko-webhook-receiver'),
 ]

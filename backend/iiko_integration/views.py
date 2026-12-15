@@ -8,8 +8,9 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Cafe
+from accounts.models import BanquetBooking, Cafe
 from accounts.permissions import IsSuperAdmin
+from accounts.serializers import BanquetBookingSerializer
 from .client import IikoApiError, IikoCloudClient
 from .models import IikoOrganizationConfig, IikoSyncRun, IikoWebhookEvent
 from .serializers import (
@@ -18,6 +19,11 @@ from .serializers import (
     IikoScheduleConfigSerializer,
     IikoSyncRunSerializer,
     IikoWebhookEventSerializer,
+)
+from .services import (
+    check_pushed_booking_status,
+    get_push_options_for_booking,
+    push_booking_to_iiko,
 )
 from .tasks import process_iiko_webhook_task, sync_iiko_reserves_task
 
@@ -462,3 +468,117 @@ class IikoWebhookReceiverView(APIView):
             queued_ids.append(event.id)
 
         return Response({'status': 'ok', 'queued': len(queued_ids)}, status=status.HTTP_200_OK)
+
+
+class IikoBookingPushOptionsView(APIView):
+    """
+    Возвращает предзаполненные параметры (терминалы, залы/столы, комментарий)
+    для модального окна отправки заявки в iikoCloud.
+    Доступно суперадмину и администратору (менеджеру) заведения.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, booking_id):
+        booking = get_object_or_404(
+            BanquetBooking.objects.select_related('cafe', 'hall'),
+            pk=booking_id,
+        )
+        if not _can_manage_cafe_schedule(request.user, booking.cafe_id):
+            return Response(
+                {'error': 'Нет прав на отправку заявок этого заведения в iikoCloud.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        config = _get_or_create_config(booking.cafe_id)
+        return Response(get_push_options_for_booking(booking, config))
+
+
+class IikoBookingPushView(APIView):
+    """
+    Создаёт новый банкет/резерв в iikoCloud (/api/1/reserve/create) из заявки mEvent.
+    Сохраняет external_id и оставляет source='manual'.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, booking_id):
+        booking = get_object_or_404(
+            BanquetBooking.objects.select_related('cafe', 'hall'),
+            pk=booking_id,
+        )
+        if not _can_manage_cafe_schedule(request.user, booking.cafe_id):
+            return Response(
+                {'error': 'Только администратор заведения или суперадмин может отправлять заявки в iikoCloud.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        config = _get_or_create_config(booking.cafe_id)
+        raw_table_ids = request.data.get('table_ids')
+        if raw_table_ids is not None and not isinstance(raw_table_ids, list):
+            return Response(
+                {'error': 'Поле table_ids должно быть списком идентификаторов столов.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        terminal_group_id = str(request.data.get('terminal_group_id') or '').strip() or None
+        comment = request.data.get('comment')
+        if comment is not None:
+            comment = str(comment)
+        should_remind = bool(request.data.get('should_remind', True))
+
+        try:
+            result = push_booking_to_iiko(
+                booking=booking,
+                config=config,
+                table_ids=raw_table_ids,
+                terminal_group_id=terminal_group_id,
+                comment=comment,
+                should_remind=should_remind,
+            )
+        except IikoApiError as exc:
+            logger.warning("iiko push failed for booking=%s cafe=%s: %s", booking.id, booking.cafe_id, exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        serialized_booking = BanquetBookingSerializer(result['booking'], context={'request': request}).data
+        return Response({
+            'booking': serialized_booking,
+            'reserve_id': result['reserve_id'],
+            'correlation_id': result['correlation_id'],
+            'creation_status': result['creation_status'],
+            'iiko_status': result['iiko_status'],
+            'message': result['message'],
+        }, status=status.HTTP_200_OK)
+
+
+class IikoBookingCheckStatusView(APIView):
+    """
+    Проверяет актуальный статус отправленной в iikoCloud заявки (полезно при creationStatus=InProgress).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, booking_id):
+        booking = get_object_or_404(
+            BanquetBooking.objects.select_related('cafe', 'hall'),
+            pk=booking_id,
+        )
+        if not _can_manage_cafe_schedule(request.user, booking.cafe_id):
+            return Response(
+                {'error': 'Нет прав на проверку статуса этой заявки в iikoCloud.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        config = _get_or_create_config(booking.cafe_id)
+        try:
+            result = check_pushed_booking_status(booking, config)
+        except IikoApiError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        serialized_booking = BanquetBookingSerializer(result['booking'], context={'request': request}).data
+        return Response({
+            'booking': serialized_booking,
+            'creation_status': result['creation_status'],
+            'iiko_status': result['iiko_status'],
+            'error': result.get('error', ''),
+            'message': result['message'],
+        }, status=status.HTTP_200_OK)

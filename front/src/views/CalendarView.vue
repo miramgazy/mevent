@@ -268,6 +268,16 @@
                         <i v-if="event.can_edit === false" class="fas fa-lock"></i>
                         iiko
                       </span>
+                      <button
+                        v-else-if="event.external_id"
+                        type="button"
+                        class="source-pill pushed"
+                        title="Отправлено в iikoCloud — нажмите, чтобы проверить статус"
+                        @click.stop="openPushToIikoModal(event)"
+                      >
+                        <i class="fas fa-cloud-upload-alt"></i>
+                        Отправлено в iiko
+                      </button>
                       <span v-if="event.external_number" class="meta-tag">
                         № {{ event.external_number }}
                       </span>
@@ -421,6 +431,15 @@
                     <span>Подтвердить</span>
                   </button>
                   <button
+                    v-if="(isAdmin || isSuperAdmin) && event.cafe?.iiko_enabled && !event.external_id"
+                    type="button"
+                    class="action-pill iiko-push"
+                    @click.stop="openPushToIikoModal(event)"
+                  >
+                    <i class="fas fa-paper-plane"></i>
+                    <span>Отправить в iiko</span>
+                  </button>
+                  <button
                     v-if="event.can_edit !== false"
                     type="button"
                     class="action-pill info"
@@ -506,6 +525,14 @@
       @synced="onManualSyncTriggered"
     />
 
+    <!-- Отправка заявки в iiko -->
+    <IikoPushBookingModal
+      :show="showPushModal"
+      :booking="pushBooking"
+      @close="closePushToIikoModal"
+      @pushed="onBookingPushedToIiko"
+    />
+
     <Transition name="fade">
       <div v-if="showSuccessMessage" class="toast-success">
         <i class="fas fa-check-circle"></i>
@@ -537,6 +564,7 @@ import PrepaymentModal from '../components/PrepaymentModal.vue'
 import BookingItemsBlock from '../modules/iiko/BookingItemsBlock.vue'
 import IikoEditPolicyToggle from '../modules/iiko/IikoEditPolicyToggle.vue'
 import IikoManualSyncModal from '../modules/iiko/IikoManualSyncModal.vue'
+import IikoPushBookingModal from '../modules/iiko/IikoPushBookingModal.vue'
 
 export default {
   name: 'CalendarView',
@@ -549,6 +577,7 @@ export default {
     BookingItemsBlock,
     IikoEditPolicyToggle,
     IikoManualSyncModal,
+    IikoPushBookingModal,
   },
   data() {
     const now = new Date()
@@ -595,6 +624,8 @@ export default {
       showPrepaymentModal: false,
       prepaymentBooking: null,
       showManualSyncModal: false,
+      showPushModal: false,
+      pushBooking: null,
     }
   },
   computed: {
@@ -958,6 +989,18 @@ export default {
       setTimeout(() => {
         this.fetchBookings()
       }, 3500)
+    },
+    openPushToIikoModal(booking) {
+      this.pushBooking = booking
+      this.showPushModal = true
+    },
+    closePushToIikoModal() {
+      this.showPushModal = false
+      this.pushBooking = null
+    },
+    async onBookingPushedToIiko(res) {
+      this.notify(res?.message || 'Банкет отправлен в iikoCloud')
+      await this.fetchBookings()
     },
     handleError(errorMessage) {
       this.error = errorMessage
@@ -1616,6 +1659,24 @@ export default {
   font-weight: 700;
   background: rgba(14, 165, 233, 0.15);
   color: #0284c7;
+}
+
+.source-pill.pushed {
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: var(--success-soft, rgba(16, 185, 129, 0.14));
+  color: var(--success, #059669);
+  cursor: pointer;
+}
+
+.action-pill.iiko-push {
+  background: var(--accent-soft, rgba(59, 130, 246, 0.14));
+  color: var(--accent);
+  border-color: rgba(59, 130, 246, 0.28);
+}
+
+.action-pill.iiko-push:hover {
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .meta-tag {

@@ -1,5 +1,7 @@
 import logging
 import math
+import re
+import time as time_mod
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
@@ -392,9 +394,11 @@ def sync_reserve_payload(
 
     client_name, client_phone, client_email = _extract_client_info(reserve_data)
     event_status = _map_status(reserve_data, event_info)
+    is_manual_pushed = existing is not None and existing.source == 'manual'
     event_name = (
         reserve_data.get('eventType')
         or ((order_data or {}).get('orderType') or {}).get('name')
+        or (existing.event_name if is_manual_pushed and existing.event_name else None)
         or ('Банкет (iiko)' if is_banquet else 'Резерв (iiko)')
     )[:255]
 
@@ -404,7 +408,11 @@ def sync_reserve_payload(
     customer_comment = ((reserve_data.get('customer') or {}).get('comment') or '').strip()
     if customer_comment and customer_comment not in comment_parts:
         comment_parts.append(customer_comment)
-    client_comment = '\n'.join(comment_parts) or (existing.client_comment if existing else '')
+    client_comment = (
+        (existing.client_comment if is_manual_pushed and existing.client_comment else None)
+        or '\n'.join(comment_parts)
+        or (existing.client_comment if existing else '')
+    )
 
     # Расчёт сумм по заказу iiko
     order_sum = None
@@ -521,7 +529,7 @@ def sync_reserve_payload(
 
     with transaction.atomic():
         defaults = {
-            'source': 'iiko',
+            'source': existing.source if existing else 'iiko',
             'external_number': raw_external_number,
             'hall': resolved_hall,
             'hall_info': resolved_hall_info,
@@ -543,11 +551,14 @@ def sync_reserve_payload(
             'event_name': event_name,
             'event_status': event_status,
             'client_comment': client_comment,
-            'total_price': total_price,
-            'discount_type': 'fixed',
-            'discount': discount_amount,
-            'total_price_with_discount': total_price_with_discount,
         }
+        if not is_manual_pushed or order_data is not None:
+            defaults.update({
+                'total_price': total_price,
+                'discount_type': 'fixed',
+                'discount': discount_amount,
+                'total_price_with_discount': total_price_with_discount,
+            })
 
         booking, _created = BanquetBooking.objects.update_or_create(
             cafe=config.cafe,
@@ -811,12 +822,11 @@ def sync_upcoming_reserves_for_cafe(
             except IikoApiError as open_exc:
                 logger.info("iiko open-ended workload fallback skipped for cafe=%s: %s", config.cafe_id, open_exc)
 
-        # Собираем существующие активные iiko-заявки в этом диапазоне для сверки отмен
+        # Собираем существующие активные связанные с iiko заявки в этом диапазоне для сверки отмен
         start_dt = _parse_iiko_datetime(date_from)
         end_dt = _parse_iiko_datetime(date_to)
         active_existing_qs = BanquetBooking.objects.filter(
             cafe=config.cafe,
-            source='iiko',
             external_id__isnull=False,
         ).exclude(external_id='').exclude(event_status='cancelled')
         if start_dt and end_dt:
@@ -864,12 +874,11 @@ def sync_upcoming_reserves_for_cafe(
                             res_obj.get('status') if isinstance(res_obj, dict) else None,
                         )
 
-        # Если ранее импортированной брони вообще нет в ответе status_by_id — переводим в cancelled
+        # Если ранее импортированной или отправленной брони вообще нет в ответе status_by_id — переводим в cancelled
         completely_gone_ids = [ext_id for ext_id in missing_existing_ids if ext_id not in returned_ids]
         if completely_gone_ids:
             updated_rows = BanquetBooking.objects.filter(
                 cafe=config.cafe,
-                source='iiko',
                 external_id__in=completely_gone_ids,
             ).exclude(event_status='cancelled').update(event_status='cancelled')
             cancelled_count += updated_rows
@@ -915,3 +924,416 @@ def sync_upcoming_reserves_for_cafe(
         config.last_error = str(exc)
         config.save(update_fields=['last_error'])
         raise
+
+
+def _format_money_text(val: Decimal | None) -> str:
+    if val is None:
+        return ''
+    try:
+        dec = Decimal(val)
+    except (InvalidOperation, ValueError, TypeError):
+        return ''
+    if dec <= 0:
+        return ''
+    int_val = int(dec.quantize(Decimal('1')))
+    return f"{int_val:,}".replace(',', ' ')
+
+
+def normalize_phone_for_iiko(raw_phone: str | None) -> str:
+    raw = str(raw_phone or '').strip()
+    digits = re.sub(r'\D+', '', raw)
+    if not digits:
+        return ''
+    if len(digits) == 11 and digits.startswith('8'):
+        digits = '7' + digits[1:]
+    return f"+{digits}"
+
+
+def build_iiko_push_comment(booking: BanquetBooking) -> str:
+    parts: list[str] = []
+    if booking.event_name:
+        parts.append(f"Мероприятие: {booking.event_name.strip()}")
+
+    total = booking.total_price_with_discount if booking.total_price_with_discount is not None else booking.total_price
+    total_str = _format_money_text(total)
+    prepay_str = _format_money_text(booking.prepayment)
+    remain_str = _format_money_text(booking.remaining_payment)
+
+    finance_bits = []
+    if total_str:
+        finance_bits.append(f"Сумма: {total_str} ₸")
+    if prepay_str:
+        finance_bits.append(f"Предоплата: {prepay_str} ₸")
+    if remain_str:
+        finance_bits.append(f"Остаток: {remain_str} ₸")
+    if finance_bits:
+        parts.append(' | '.join(finance_bits))
+
+    if booking.client_comment:
+        parts.append(f"Комментарий: {booking.client_comment.strip()}")
+
+    parts.append(f"mEvent #{booking.id}")
+    return '\n'.join(parts)[:500]
+
+
+def _find_terminal_group_for_tables(config: IikoOrganizationConfig, table_ids: list[str]) -> str:
+    wanted = {str(t).strip().lower() for t in (table_ids or []) if str(t or '').strip()}
+    if not wanted:
+        return ''
+    for sec in config.restaurant_sections_cache or []:
+        tg_id = str(sec.get('terminalGroupId') or '').strip()
+        if not tg_id:
+            continue
+        for tbl in sec.get('tables') or []:
+            tid = str(tbl.get('id') or '').strip().lower()
+            tpos = str(tbl.get('posId') or '').strip().lower()
+            if (tid and tid in wanted) or (tpos and tpos in wanted):
+                return tg_id
+    return ''
+
+
+def _find_terminal_group_for_section(config: IikoOrganizationConfig, section_id: str) -> str:
+    wanted = str(section_id or '').strip().lower()
+    if not wanted:
+        return ''
+    for sec in config.restaurant_sections_cache or []:
+        if str(sec.get('id') or '').strip().lower() == wanted:
+            tg_id = str(sec.get('terminalGroupId') or '').strip()
+            if tg_id:
+                return tg_id
+    return ''
+
+
+def get_push_options_for_booking(booking: BanquetBooking, config: IikoOrganizationConfig) -> dict:
+    sections = config.restaurant_sections_cache or []
+    terminal_groups = config.terminal_groups_cache or []
+    effective_tg_ids = config.get_effective_terminal_group_ids()
+    selected_section_ids = [str(s).strip() for s in (config.restaurant_section_ids or []) if str(s or '').strip()]
+
+    default_table_ids: list[str] = []
+    default_section_id = ''
+    default_terminal_group_id = ''
+
+    # 1. Пытаемся взять стол и зал из привязанного CafeHall
+    if booking.hall:
+        if booking.hall.iiko_table_id:
+            default_table_ids = [booking.hall.iiko_table_id.strip()]
+        if booking.hall.iiko_section_id:
+            default_section_id = booking.hall.iiko_section_id.strip()
+
+    # 2. Если зал не указал стол, но выбран ровно 1 зал с 1 столом — предзаполняем его
+    if not default_section_id and selected_section_ids:
+        default_section_id = selected_section_ids[0]
+    if not default_section_id and sections:
+        default_section_id = str(sections[0].get('id') or '').strip()
+
+    if not default_table_ids and default_section_id:
+        for sec in sections:
+            if str(sec.get('id') or '').strip().lower() == default_section_id.lower():
+                sec_tables = sec.get('tables') or []
+                if len(sec_tables) == 1 and sec_tables[0].get('id'):
+                    default_table_ids = [str(sec_tables[0]['id']).strip()]
+                break
+
+    # 3. Определяем терминальную группу по столу -> по залу -> из настроек -> из кэша
+    if default_table_ids:
+        default_terminal_group_id = _find_terminal_group_for_tables(config, default_table_ids)
+    if not default_terminal_group_id and default_section_id:
+        default_terminal_group_id = _find_terminal_group_for_section(config, default_section_id)
+    if not default_terminal_group_id and effective_tg_ids:
+        default_terminal_group_id = effective_tg_ids[0]
+    if not default_terminal_group_id and terminal_groups:
+        default_terminal_group_id = str(terminal_groups[0].get('id') or '').strip()
+    if not default_terminal_group_id and sections:
+        default_terminal_group_id = str(sections[0].get('terminalGroupId') or '').strip()
+
+    return {
+        'booking_id': booking.id,
+        'cafe_id': booking.cafe_id,
+        'iiko_enabled': bool(config.is_enabled),
+        'configured': bool(
+            config.is_enabled
+            and config.get_effective_api_login()
+            and config.iiko_organization_id
+        ),
+        'already_pushed': bool(booking.external_id),
+        'external_id': booking.external_id or '',
+        'iiko_status': booking.iiko_status or '',
+        'terminal_groups': terminal_groups,
+        'sections': sections,
+        'selected_section_ids': selected_section_ids,
+        'default_terminal_group_id': default_terminal_group_id,
+        'default_section_id': default_section_id,
+        'default_table_ids': default_table_ids,
+        'default_comment': build_iiko_push_comment(booking),
+        'default_should_remind': True,
+        'normalized_phone': normalize_phone_for_iiko(booking.client_phone),
+    }
+
+
+def _extract_iiko_error_message(error_info: dict | None) -> str:
+    if not isinstance(error_info, dict):
+        return 'Неизвестная ошибка на кассе iikoFront.'
+    parts = [
+        str(error_info.get('message') or '').strip(),
+        str(error_info.get('description') or '').strip(),
+        str(error_info.get('code') or '').strip(),
+    ]
+    unique_parts = []
+    for p in parts:
+        if p and p not in unique_parts:
+            unique_parts.append(p)
+    return ' — '.join(unique_parts) or 'Неизвестная ошибка на кассе iikoFront.'
+
+
+def push_booking_to_iiko(
+    booking: BanquetBooking,
+    config: IikoOrganizationConfig,
+    table_ids: list[str] | None = None,
+    terminal_group_id: str | None = None,
+    comment: str | None = None,
+    should_remind: bool = True,
+    poll_attempts: int = 4,
+    poll_delay: float = 1.2,
+) -> dict:
+    """
+    Отправляет существующую заявку mEvent в iikoCloud (/api/1/reserve/create).
+    Сохраняет external_id, оставляя source='manual' для свободного редактирования в mEvent.
+    """
+    if not config.is_enabled:
+        raise IikoApiError('Интеграция iikoCloud отключена для этого заведения.')
+    if not config.get_effective_api_login() or not config.iiko_organization_id:
+        raise IikoApiError(
+            'Не заполнены API-ключ или ID организации iikoCloud в настройках заведения.'
+        )
+    if booking.external_id:
+        raise IikoApiError('Эта заявка уже связана с iikoCloud (повторная отправка невозможна).')
+    if booking.event_status == 'cancelled':
+        raise IikoApiError('Отменённую заявку нельзя отправить в iikoCloud.')
+
+    clean_table_ids = [str(t).strip() for t in (table_ids or []) if str(t or '').strip()]
+    if not clean_table_ids and booking.hall and booking.hall.iiko_table_id:
+        clean_table_ids = [booking.hall.iiko_table_id.strip()]
+    if not clean_table_ids:
+        raise IikoApiError('Выберите хотя бы один стол iiko для создания банкета/резерва.')
+
+    effective_tg_id = (terminal_group_id or '').strip()
+    if not effective_tg_id:
+        effective_tg_id = _find_terminal_group_for_tables(config, clean_table_ids)
+    if not effective_tg_id and booking.hall and booking.hall.iiko_section_id:
+        effective_tg_id = _find_terminal_group_for_section(config, booking.hall.iiko_section_id)
+    if not effective_tg_id:
+        tg_list = config.get_effective_terminal_group_ids()
+        if tg_list:
+            effective_tg_id = tg_list[0]
+    if not effective_tg_id and (config.terminal_groups_cache or []):
+        effective_tg_id = str(config.terminal_groups_cache[0].get('id') or '').strip()
+    if not effective_tg_id:
+        raise IikoApiError(
+            'Не определена терминальная группа iiko. Обновите список терминалов и залов в настройках заведения.'
+        )
+
+    phone = normalize_phone_for_iiko(booking.client_phone)
+    if len(re.sub(r'\D+', '', phone)) < 8:
+        raise IikoApiError(
+            'У клиента указан некорректный номер телефона. Для отправки в iiko нужен номер в формате +7XXXXXXXXXX.'
+        )
+
+    full_name = (booking.client_name or '').strip() or 'Гость mEvent'
+    name_parts = full_name.split(None, 1)
+    first_name = name_parts[0][:60]
+    surname = name_parts[1][:60] if len(name_parts) > 1 else ''
+
+    customer_payload: dict = {
+        'name': first_name,
+        'type': 'regular',
+    }
+    if surname:
+        customer_payload['surname'] = surname
+    if booking.client_email:
+        customer_payload['email'] = booking.client_email.strip()[:60]
+
+    estimated_start_time = f"{booking.date.strftime('%Y-%m-%d')} {booking.time.strftime('%H:%M:%S')}.000"
+    duration_minutes = max(30, int(booking.duration_hours or 2) * 60)
+    guests_count = max(1, int(booking.number_of_people or 1))
+    final_comment = (comment if comment is not None else build_iiko_push_comment(booking)).strip()[:500]
+    external_number = f"MEVENT-{booking.id}"[:50]
+
+    payload: dict = {
+        'organizationId': config.iiko_organization_id,
+        'terminalGroupId': effective_tg_id,
+        'externalNumber': external_number,
+        'phone': phone,
+        'customer': customer_payload,
+        'guests': {'count': guests_count},
+        'guestsCount': guests_count,
+        'comment': final_comment,
+        'durationInMinutes': duration_minutes,
+        'shouldRemind': bool(should_remind),
+        'tableIds': clean_table_ids,
+        'estimatedStartTime': estimated_start_time,
+    }
+    if booking.event_name and booking.event_name.strip():
+        payload['eventType'] = booking.event_name.strip()[:100]
+
+    client = config.build_client()
+    logger.info(
+        "iiko push started for booking=%s cafe=%s org=%s tg=%s tables=%s start=%s",
+        booking.id,
+        config.cafe_id,
+        config.iiko_organization_id,
+        effective_tg_id,
+        clean_table_ids,
+        estimated_start_time,
+    )
+    response = client.create_reserve(payload)
+    correlation_id = str(response.get('correlationId') or '').strip()
+    reserve_info = response.get('reserveInfo') if isinstance(response.get('reserveInfo'), dict) else {}
+    reserve_id = str(reserve_info.get('id') or '').strip()
+    creation_status = str(reserve_info.get('creationStatus') or 'InProgress').strip()
+
+    if not reserve_id:
+        raise IikoApiError('iikoCloud не вернул идентификатор созданного резерва (reserveInfo.id).')
+
+    # Короткий polling асинхронного создания на кассе iikoFront
+    latest_info = reserve_info
+    if creation_status == 'InProgress' and poll_attempts > 0:
+        for attempt in range(poll_attempts):
+            if poll_delay > 0:
+                time_mod.sleep(poll_delay)
+            try:
+                reserves = client.get_reserves_by_ids(config.iiko_organization_id, [reserve_id])
+                if reserves and isinstance(reserves[0], dict):
+                    latest_info = reserves[0]
+                    creation_status = str(latest_info.get('creationStatus') or creation_status).strip()
+                    if creation_status != 'InProgress':
+                        break
+            except IikoApiError as poll_exc:
+                logger.warning(
+                    "iiko push status poll attempt=%d failed for booking=%s: %s",
+                    attempt + 1,
+                    booking.id,
+                    poll_exc,
+                )
+                break
+
+    if creation_status == 'Error':
+        err_msg = _extract_iiko_error_message(latest_info.get('errorInfo'))
+        config.last_error = f"Ошибка создания банкета #{booking.id} в iiko: {err_msg}"
+        config.save(update_fields=['last_error'])
+        raise IikoApiError(f"iikoFront отклонил создание банкета: {err_msg}")
+
+    reserve_obj = latest_info.get('reserve') if isinstance(latest_info.get('reserve'), dict) else {}
+    fallback_hall_info, resolved_section_name, resolved_table_info, _matched = _resolve_hall_and_section(
+        config,
+        clean_table_ids,
+    )
+
+    raw_iiko_status = str(
+        reserve_obj.get('status')
+        or reserve_obj.get('reserveState')
+        or ('InProgress' if creation_status == 'InProgress' else 'New')
+    ).strip()[:50]
+
+    with transaction.atomic():
+        booking.external_id = reserve_id
+        booking.external_number = str(
+            latest_info.get('externalNumber') or external_number
+        ).strip()[:100]
+        booking.table_ids = clean_table_ids
+        if resolved_section_name:
+            booking.section_name = resolved_section_name
+        if resolved_table_info:
+            booking.table_info = resolved_table_info
+        if not booking.hall_id and fallback_hall_info:
+            booking.hall_info = fallback_hall_info
+        booking.iiko_status = raw_iiko_status
+        booking.should_remind = bool(should_remind)
+        booking.iiko_raw_data = latest_info if isinstance(latest_info, dict) else {}
+        # Сохраняем source='manual', чтобы заявка оставалась свободно редактируемой в mEvent
+        booking.save()
+
+    if creation_status == 'InProgress':
+        msg = (
+            'Заявка отправлена в очередь iikoCloud (касса iikoFront ещё обрабатывает создание). '
+            'Вы можете проверить статус через несколько секунд.'
+        )
+    else:
+        msg = 'Банкет успешно создан на сервере iikoCloud и привязан к заявке.'
+
+    logger.info(
+        "iiko push finished for booking=%s cafe=%s reserve_id=%s creationStatus=%s iiko_status=%s",
+        booking.id,
+        config.cafe_id,
+        reserve_id,
+        creation_status,
+        raw_iiko_status,
+    )
+    return {
+        'booking': booking,
+        'reserve_id': reserve_id,
+        'correlation_id': correlation_id,
+        'creation_status': creation_status,
+        'iiko_status': raw_iiko_status,
+        'message': msg,
+    }
+
+
+def check_pushed_booking_status(booking: BanquetBooking, config: IikoOrganizationConfig) -> dict:
+    """
+    Проверяет актуальный статус отправленного в iikoCloud резерва (/api/1/reserve/status_by_id).
+    Если касса iikoFront вернула creationStatus='Error', очищает external_id, чтобы можно было исправить и повторить отправку.
+    """
+    if not config.is_enabled:
+        raise IikoApiError('Интеграция iikoCloud отключена для этого заведения.')
+    if not booking.external_id:
+        raise IikoApiError('Эта заявка ещё не отправлена в iikoCloud.')
+    if not config.get_effective_api_login() or not config.iiko_organization_id:
+        raise IikoApiError('Не заполнены реквизиты iikoCloud для этого заведения.')
+
+    client = config.build_client()
+    reserves = client.get_reserves_by_ids(config.iiko_organization_id, [booking.external_id])
+    if not reserves or not isinstance(reserves[0], dict):
+        return {
+            'booking': booking,
+            'creation_status': 'Unknown',
+            'iiko_status': booking.iiko_status or '',
+            'message': 'iikoCloud пока не вернул данные по этому резерву.',
+        }
+
+    info = reserves[0]
+    creation_status = str(info.get('creationStatus') or 'Success').strip()
+    if creation_status == 'Error':
+        err_msg = _extract_iiko_error_message(info.get('errorInfo'))
+        booking.external_id = None
+        booking.iiko_status = 'Error'
+        booking.iiko_raw_data = info
+        booking.save(update_fields=['external_id', 'iiko_status', 'iiko_raw_data', 'modified_at'])
+        return {
+            'booking': booking,
+            'creation_status': 'Error',
+            'iiko_status': 'Error',
+            'error': err_msg,
+            'message': f"Касса iikoFront отклонила создание: {err_msg}. Привязка сброшена — можно исправить данные и отправить повторно.",
+        }
+
+    if creation_status == 'InProgress':
+        booking.iiko_status = 'InProgress'
+        booking.iiko_raw_data = info
+        booking.save(update_fields=['iiko_status', 'iiko_raw_data', 'modified_at'])
+        return {
+            'booking': booking,
+            'creation_status': 'InProgress',
+            'iiko_status': 'InProgress',
+            'message': 'Заявка всё ещё обрабатывается кассой iikoFront (InProgress).',
+        }
+
+    _status_str, _msg, updated_booking = sync_reserve_payload(config, info)
+    final_booking = updated_booking or booking
+    final_booking.refresh_from_db()
+    return {
+        'booking': final_booking,
+        'creation_status': creation_status,
+        'iiko_status': final_booking.iiko_status or 'New',
+        'message': f"Подтверждено в iikoCloud (статус: {final_booking.iiko_status or 'New'}).",
+    }
