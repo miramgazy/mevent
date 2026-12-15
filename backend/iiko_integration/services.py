@@ -95,25 +95,6 @@ def _resolve_hall_and_section(
                 section_names.append(sec_name)
             hall_parts.append(sec_name)
 
-    if table_id_set and not table_labels and not section_names:
-        cached_sections = config.restaurant_sections_cache or []
-        sample_cached = []
-        total_cached_tables = 0
-        for s in cached_sections:
-            tlist = s.get('tables', []) or []
-            total_cached_tables += len(tlist)
-            for t in tlist[:2]:
-                if len(sample_cached) < 4:
-                    sample_cached.append({'id': t.get('id'), 'posId': t.get('posId'), 'name': t.get('name')})
-        logger.warning(
-            "iiko tableIds %s did not match any cached table for cafe=%s (cache: sections=%d, tables=%d, sample=%s)",
-            list(table_id_set),
-            config.cafe_id,
-            len(cached_sections),
-            total_cached_tables,
-            sample_cached,
-        )
-
     return (
         '; '.join(hall_parts)[:255],
         ', '.join(section_names)[:255],
@@ -278,15 +259,102 @@ def sync_reserve_payload(
     ):
         return 'ignored', 'Пропущено: стол iiko не привязан к залу в настройках организации.', None
 
-    selected_sections = {str(s) for s in (config.restaurant_section_ids or []) if s}
-    if (
-        mapped_hall is None
-        and selected_sections
-        and matched_sections
-        and not (selected_sections & matched_sections)
-        and existing is None
-    ):
-        return 'ignored', 'Резерв относится к залу, не выбранному в настройках импорта.', None
+    selected_terminals = {
+        str(t).strip().lower()
+        for t in config.get_effective_terminal_group_ids()
+        if str(t or '').strip()
+    }
+    event_terminal_id = str(
+        event_info.get('terminalGroupId')
+        or reserve_data.get('terminalGroupId')
+        or ''
+    ).strip().lower()
+    selected_sections = {
+        str(s).strip().lower()
+        for s in (config.restaurant_section_ids or [])
+        if str(s or '').strip()
+    }
+    matched_sections_lower = {
+        str(s).strip().lower()
+        for s in (matched_sections or set())
+        if str(s or '').strip()
+    }
+    cached_sections = config.restaurant_sections_cache or []
+
+    if mapped_hall is None and existing is None:
+        # 1. Фильтр по выбранным терминальным группам
+        if selected_terminals:
+            if event_terminal_id and event_terminal_id not in selected_terminals:
+                return (
+                    'ignored',
+                    'Пропущено: резерв относится к терминальной группе, не выбранной в настройках импорта.',
+                    None,
+                )
+            matched_terminal_ids = {
+                str(s.get('terminalGroupId') or '').strip().lower()
+                for s in cached_sections
+                if str(s.get('id') or '').strip().lower() in matched_sections_lower
+                and str(s.get('terminalGroupId') or '').strip()
+            }
+            if matched_terminal_ids and not (selected_terminals & matched_terminal_ids):
+                return (
+                    'ignored',
+                    'Пропущено: резерв относится к терминальной группе, не выбранной в настройках импорта.',
+                    None,
+                )
+
+        # 2. Фильтр по выбранным залам (секциям)
+        if selected_sections:
+            if matched_sections_lower and not (selected_sections & matched_sections_lower):
+                return (
+                    'ignored',
+                    'Пропущено: резерв относится к залу, не выбранному в настройках импорта.',
+                    None,
+                )
+            if not matched_sections_lower and table_ids:
+                has_cached_tables_for_selected_sections = any(
+                    bool(s.get('tables'))
+                    for s in cached_sections
+                    if str(s.get('id') or '').strip().lower() in selected_sections
+                )
+                if has_cached_tables_for_selected_sections:
+                    return (
+                        'ignored',
+                        'Пропущено: столы резерва не принадлежат ни одному из выбранных залов iiko.',
+                        None,
+                    )
+        elif selected_terminals and not matched_sections_lower and table_ids:
+            has_cached_tables_for_selected_terminals = any(
+                bool(s.get('tables'))
+                for s in cached_sections
+                if not str(s.get('terminalGroupId') or '').strip()
+                or str(s.get('terminalGroupId') or '').strip().lower() in selected_terminals
+            )
+            if has_cached_tables_for_selected_terminals:
+                return (
+                    'ignored',
+                    'Пропущено: столы резерва не принадлежат выбранным терминальным группам iiko.',
+                    None,
+                )
+
+    # Логируем несовпадение tableIds только для резервов, которые реально прошли фильтры импорта
+    if table_ids and not resolved_table_info and not resolved_section_name:
+        sample_cached = []
+        total_cached_tables = 0
+        for s in cached_sections:
+            tlist = s.get('tables', []) or []
+            total_cached_tables += len(tlist)
+            for t in tlist[:2]:
+                if len(sample_cached) < 4:
+                    sample_cached.append({'id': t.get('id'), 'posId': t.get('posId'), 'name': t.get('name')})
+        logger.warning(
+            "iiko tableIds %s did not match any cached table for cafe=%s (cache: sections=%d, tables=%d, sample=%s)",
+            table_ids,
+            config.cafe_id,
+            len(cached_sections),
+            total_cached_tables,
+            sample_cached,
+        )
 
     # Проверка режима импорта (банкеты / резервы / все)
     order_data = reserve_data.get('order') if isinstance(reserve_data.get('order'), dict) else None

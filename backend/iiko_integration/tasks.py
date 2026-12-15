@@ -54,6 +54,14 @@ def process_iiko_webhook_task(self, webhook_event_id: int):
 
         event_info = payload.get('eventInfo') or payload
         result_status, message, _booking = sync_reserve_payload(config, event_info)
+        logger.info(
+            "iiko webhook event=%s cafe=%s type=%s -> %s (%s)",
+            webhook_event_id,
+            config.cafe_id,
+            event_type or 'ReserveUpdate',
+            result_status,
+            message,
+        )
 
         event.status = result_status
         event.error_message = '' if result_status == 'processed' else message

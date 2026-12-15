@@ -911,3 +911,65 @@ class IikoIntegrationModuleTests(APITestCase):
             date_from='2026-12-01',
             date_to='2026-12-31',
         )
+
+    def test_webhook_ignores_reserves_from_unselected_sections_and_terminals(self):
+        self.config.terminal_group_ids = ['tg-elegant']
+        self.config.restaurant_section_ids = ['sec-elegant']
+        self.config.restaurant_sections_cache = [
+            {
+                'id': 'sec-elegant',
+                'terminalGroupId': 'tg-elegant',
+                'name': 'Банкетный зал Элегант',
+                'tables': [
+                    {
+                        'id': 'fee9da3e-f753-40b7-abbe-abfa4690d6e0',
+                        'posId': 'b5e4313e-1063-40f1-a0ee-ee8ab2328c63',
+                        'number': 1,
+                        'name': 'Стол 1',
+                    }
+                ],
+            }
+        ]
+        self.config.save()
+
+        webhook_url = f'/api/iiko/webhook/{self.config.webhook_token}/'
+        auth_header = f'Bearer {self.config.webhook_secret}'
+
+        # 1) Вебхук со столом из другого терминала/невыбранного зала (отсутствует в кэше выбранного зала)
+        other_table_payload = _sample_banquet_webhook(reserve_id='res-other-hall-1')
+        other_table_payload[0]['eventInfo']['reserve']['tableIds'] = ['ed0d976a-ef58-495a-019c-f5f336090077']
+        res1 = self.client.post(webhook_url, other_table_payload, format='json', HTTP_AUTHORIZATION=auth_header)
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertFalse(BanquetBooking.objects.filter(external_id='res-other-hall-1').exists())
+        self.assertEqual(IikoWebhookEvent.objects.order_by('-id').first().status, 'ignored')
+
+        # 2) Вебхук с явным terminalGroupId другого терминала (даже без tableIds)
+        other_tg_payload = _sample_banquet_webhook(reserve_id='res-other-tg-1')
+        other_tg_payload[0]['eventInfo']['terminalGroupId'] = 'tg-other-restaurant-floor'
+        other_tg_payload[0]['eventInfo']['reserve']['tableIds'] = []
+        res2 = self.client.post(webhook_url, other_tg_payload, format='json', HTTP_AUTHORIZATION=auth_header)
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertFalse(BanquetBooking.objects.filter(external_id='res-other-tg-1').exists())
+        self.assertEqual(IikoWebhookEvent.objects.order_by('-id').first().status, 'ignored')
+
+        # 3) Вебхук только с выбранным терминалом (без выбранных секций) и неизвестным столом -> тоже игнорируется
+        self.config.restaurant_section_ids = []
+        self.config.save(update_fields=['restaurant_section_ids'])
+        other_table_tg_only = _sample_banquet_webhook(reserve_id='res-other-tg-table-1')
+        other_table_tg_only[0]['eventInfo']['reserve']['tableIds'] = ['unknown-table-from-tg-2']
+        res3 = self.client.post(webhook_url, other_table_tg_only, format='json', HTTP_AUTHORIZATION=auth_header)
+        self.assertEqual(res3.status_code, status.HTTP_200_OK)
+        self.assertFalse(BanquetBooking.objects.filter(external_id='res-other-tg-table-1').exists())
+        self.assertEqual(IikoWebhookEvent.objects.order_by('-id').first().status, 'ignored')
+
+        # 4) Вебхук со столом из выбранного зала «Банкетный зал Элегант» успешно импортируется
+        self.config.restaurant_section_ids = ['sec-elegant']
+        self.config.save(update_fields=['restaurant_section_ids'])
+        valid_payload = _sample_banquet_webhook(reserve_id='res-elegant-ok-1')
+        valid_payload[0]['eventInfo']['terminalGroupId'] = 'tg-elegant'
+        valid_payload[0]['eventInfo']['reserve']['tableIds'] = ['b5e4313e-1063-40f1-a0ee-ee8ab2328c63']
+        res4 = self.client.post(webhook_url, valid_payload, format='json', HTTP_AUTHORIZATION=auth_header)
+        self.assertEqual(res4.status_code, status.HTTP_200_OK)
+        booking = BanquetBooking.objects.get(external_id='res-elegant-ok-1')
+        self.assertEqual(booking.section_name, 'Банкетный зал Элегант')
+        self.assertEqual(booking.table_info, 'Стол 1')
