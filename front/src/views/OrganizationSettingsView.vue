@@ -333,6 +333,45 @@
           </div>
         </div>
 
+        <!-- Статус терминальных групп (Онлайн / Офлайн) -->
+        <div v-if="scheduleTerminals.length" class="terminal-status-strip">
+          <div class="terminal-status-head">
+            <span class="terminal-status-title">
+              <i class="fas fa-desktop"></i>
+              <span>Статус касс iikoFront</span>
+            </span>
+            <button
+              type="button"
+              class="btn-outline sm"
+              :disabled="checkingTerminalStatus"
+              @click="checkTerminalStatus"
+            >
+              <i :class="checkingTerminalStatus ? 'fas fa-spinner fa-spin' : 'fas fa-heartbeat'"></i>
+              <span>{{ checkingTerminalStatus ? 'Проверка...' : 'Проверить статус' }}</span>
+            </button>
+          </div>
+          <div class="terminal-pills-row">
+            <span
+              v-for="tg in scheduleTerminals"
+              :key="tg.id"
+              :class="[
+                'terminal-pill',
+                tg.isAlive === true ? 'online' : tg.isAlive === false ? 'offline' : 'unknown',
+              ]"
+            >
+              <span class="tg-dot"></span>
+              <span>{{ tg.name || tg.id }}</span>
+              <strong>{{ tg.isAlive === true ? 'Онлайн' : tg.isAlive === false ? 'Офлайн' : 'Неизвестно' }}</strong>
+            </span>
+          </div>
+          <div v-if="offlineScheduleTerminals.length" class="terminal-offline-note">
+            <i class="fas fa-exclamation-triangle"></i>
+            <span>
+              Касса <strong>{{ offlineScheduleTerminals.map((t) => t.name || t.id).join(', ') }}</strong> сейчас офлайн — iikoCloud не отдаёт банкеты и не принимает новые заявки по ней, пока iikoFront выключен.
+            </span>
+          </div>
+        </div>
+
         <form @submit.prevent="saveScheduleSettings" class="settings-card">
           <div class="card-header">
             <div>
@@ -831,6 +870,39 @@ const iikoConfigForm = ref(defaultIikoConfig())
 const savingConnection = ref(false)
 const connectionMessage = ref('')
 const connectionError = ref('')
+const checkingTerminalStatus = ref(false)
+
+const scheduleTerminals = computed(() => {
+  const all = schedule.value.terminal_groups_cache || []
+  const selectedIds = schedule.value.terminal_group_ids || []
+  if (selectedIds.length) {
+    const filtered = all.filter((t) => selectedIds.includes(t.id))
+    if (filtered.length) return filtered
+  }
+  return all
+})
+
+const offlineScheduleTerminals = computed(() =>
+  scheduleTerminals.value.filter((t) => t.isAlive === false)
+)
+
+const checkTerminalStatus = async () => {
+  if (!cafeId.value || checkingTerminalStatus.value) return
+  checkingTerminalStatus.value = true
+  scheduleError.value = ''
+  try {
+    const data = await iikoApi.getTerminalStatus(cafeId.value)
+    schedule.value = {
+      ...schedule.value,
+      terminal_groups_cache: data.terminal_groups || [],
+      terminal_group_ids: data.selected_terminal_ids || schedule.value.terminal_group_ids || [],
+    }
+  } catch (err) {
+    scheduleError.value = err?.response?.data?.error || 'Не удалось проверить статус касс iikoFront'
+  } finally {
+    checkingTerminalStatus.value = false
+  }
+}
 
 // All iiko sections and their tables from restaurant_sections_cache
 const iikoSections = computed(() => {
@@ -2204,6 +2276,88 @@ button:disabled {
   padding: 0.6rem 0.9rem;
   border-bottom: 1px solid var(--border-color);
   flex-wrap: wrap;
+}
+
+.terminal-status-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.95rem 1.15rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  margin-bottom: 1rem;
+}
+
+.terminal-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.terminal-status-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.terminal-status-title i {
+  color: var(--accent);
+}
+
+.terminal-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.terminal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.terminal-pill .tg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.terminal-pill.online {
+  border-color: rgba(16, 185, 129, 0.32);
+  background: var(--success-soft, rgba(16, 185, 129, 0.12));
+  color: var(--success, #059669);
+}
+
+.terminal-pill.offline {
+  border-color: rgba(239, 68, 68, 0.32);
+  background: var(--danger-soft, rgba(239, 68, 68, 0.12));
+  color: var(--danger, #dc2626);
+}
+
+.terminal-offline-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft, rgba(239, 68, 68, 0.1));
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: var(--danger, #dc2626);
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 .iiko-table-row:last-child {

@@ -22,6 +22,7 @@ from .serializers import (
 )
 from .services import (
     check_pushed_booking_status,
+    enrich_terminal_groups_with_alive_status,
     get_push_options_for_booking,
     push_booking_to_iiko,
 )
@@ -150,6 +151,12 @@ class IikoDiscoverView(APIView):
                 target_org_ids = org_ids[:1]
 
             terminal_groups = client.get_terminal_groups(target_org_ids) if target_org_ids else []
+            if target_org_ids and terminal_groups:
+                terminal_groups, _ = enrich_terminal_groups_with_alive_status(
+                    client,
+                    target_org_ids[0],
+                    terminal_groups,
+                )
             tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
             sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
 
@@ -213,13 +220,24 @@ class IikoRefreshSectionsView(APIView):
         logger.info("iiko refresh-sections started for cafe=%s org=%s", cafe_id, config.iiko_organization_id)
         try:
             tg_ids = config.get_effective_terminal_group_ids()
-            if not tg_ids:
-                terminal_groups = client.get_terminal_groups([config.iiko_organization_id])
+            terminal_groups = list(config.terminal_groups_cache or [])
+            if not tg_ids or not terminal_groups:
+                fetched_tgs = client.get_terminal_groups([config.iiko_organization_id])
+                if fetched_tgs:
+                    terminal_groups = fetched_tgs
+                if not tg_ids:
+                    tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
+                    if len(tg_ids) == 1:
+                        config.terminal_group_id = tg_ids[0]
+                        config.terminal_group_ids = [tg_ids[0]]
+
+            if terminal_groups:
+                terminal_groups, _ = enrich_terminal_groups_with_alive_status(
+                    client,
+                    config.iiko_organization_id,
+                    terminal_groups,
+                )
                 config.terminal_groups_cache = terminal_groups
-                tg_ids = [tg['id'] for tg in terminal_groups if tg.get('id')]
-                if len(tg_ids) == 1:
-                    config.terminal_group_id = tg_ids[0]
-                    config.terminal_group_ids = [tg_ids[0]]
 
             sections = client.get_available_restaurant_sections(tg_ids) if tg_ids else []
             total_tables = sum(len(s.get('tables') or []) for s in sections)
@@ -582,3 +600,60 @@ class IikoBookingCheckStatusView(APIView):
             'error': result.get('error', ''),
             'message': result['message'],
         }, status=status.HTTP_200_OK)
+
+
+class IikoTerminalStatusView(APIView):
+    """
+    Проверяет live-статус онлайн/офлайн (/api/1/terminal_groups/is_alive) терминальных групп заведения
+    и обновляет terminal_groups_cache. Доступно суперадмину и администратору своего заведения.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cafe_id):
+        if not _can_manage_cafe_schedule(request.user, cafe_id):
+            return Response(
+                {'error': 'Нет прав на проверку статуса терминалов этого заведения.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        config = _get_or_create_config(cafe_id)
+        if not config.is_enabled:
+            return Response({'error': 'Интеграция iikoCloud выключена для этого заведения.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not config.get_effective_api_login() or not config.iiko_organization_id:
+            return Response(
+                {'error': 'Не заполнены реквизиты iikoCloud (apiKey и organizationId).'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        client = config.build_client()
+        try:
+            terminal_groups = list(config.terminal_groups_cache or [])
+            if not terminal_groups:
+                terminal_groups = client.get_terminal_groups([config.iiko_organization_id])
+
+            tg_ids = [str(tg.get('id') or '').strip() for tg in terminal_groups if str(tg.get('id') or '').strip()]
+            alive_map = client.get_terminal_groups_is_alive([config.iiko_organization_id], tg_ids) if tg_ids else {}
+            alive_lower = {k.lower(): v for k, v in alive_map.items()}
+
+            updated_groups = []
+            for tg in terminal_groups:
+                if not isinstance(tg, dict):
+                    continue
+                item = dict(tg)
+                tid = str(item.get('id') or '').strip().lower()
+                if tid in alive_lower:
+                    item['isAlive'] = alive_lower[tid]
+                updated_groups.append(item)
+
+            config.terminal_groups_cache = updated_groups
+            config.save(update_fields=['terminal_groups_cache'])
+
+            return Response({
+                'terminal_groups': updated_groups,
+                'selected_terminal_ids': config.get_effective_terminal_group_ids(),
+                'checked_at': timezone.now().isoformat(),
+            })
+        except IikoApiError as exc:
+            logger.warning("iiko terminal-status failed for cafe=%s: %s", cafe_id, exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

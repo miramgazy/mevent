@@ -1004,11 +1004,64 @@ def _find_terminal_group_for_section(config: IikoOrganizationConfig, section_id:
     return ''
 
 
-def get_push_options_for_booking(booking: BanquetBooking, config: IikoOrganizationConfig) -> dict:
+def enrich_terminal_groups_with_alive_status(
+    client: IikoCloudClient,
+    organization_id: str | None,
+    terminal_groups: list[dict],
+) -> tuple[list[dict], bool]:
+    """
+    Запрашивает /api/1/terminal_groups/is_alive и проставляет поле isAlive (True/False)
+    каждой терминальной группе. При ошибке API не падает — возвращает исходный список.
+    """
+    groups = [dict(tg) for tg in (terminal_groups or []) if isinstance(tg, dict)]
+    if not groups or not organization_id:
+        return groups, False
+
+    tg_ids = [str(tg.get('id') or '').strip() for tg in groups if str(tg.get('id') or '').strip()]
+    if not tg_ids:
+        return groups, False
+
+    try:
+        alive_map = client.get_terminal_groups_is_alive([organization_id], tg_ids)
+    except IikoApiError as exc:
+        logger.info("iiko terminal_groups/is_alive skipped for org=%s: %s", organization_id, exc)
+        return groups, False
+
+    alive_map_lower = {k.lower(): v for k, v in alive_map.items()}
+    for tg in groups:
+        tid = str(tg.get('id') or '').strip().lower()
+        if tid in alive_map_lower:
+            tg['isAlive'] = alive_map_lower[tid]
+
+    return groups, bool(alive_map)
+
+
+def get_push_options_for_booking(
+    booking: BanquetBooking,
+    config: IikoOrganizationConfig,
+    check_alive: bool = True,
+) -> dict:
     sections = config.restaurant_sections_cache or []
-    terminal_groups = config.terminal_groups_cache or []
+    terminal_groups = [dict(tg) for tg in (config.terminal_groups_cache or []) if isinstance(tg, dict)]
     effective_tg_ids = config.get_effective_terminal_group_ids()
     selected_section_ids = [str(s).strip() for s in (config.restaurant_section_ids or []) if str(s or '').strip()]
+    configured = bool(
+        config.is_enabled
+        and config.get_effective_api_login()
+        and config.iiko_organization_id
+    )
+
+    # Проверяем актуальный статус онлайн/офлайн терминальных групп в iikoCloud
+    if check_alive and configured and terminal_groups:
+        enriched, updated = enrich_terminal_groups_with_alive_status(
+            config.build_client(),
+            config.iiko_organization_id,
+            terminal_groups,
+        )
+        terminal_groups = enriched
+        if updated:
+            config.terminal_groups_cache = terminal_groups
+            config.save(update_fields=['terminal_groups_cache'])
 
     default_table_ids: list[str] = []
     default_section_id = ''
@@ -1047,15 +1100,19 @@ def get_push_options_for_booking(booking: BanquetBooking, config: IikoOrganizati
     if not default_terminal_group_id and sections:
         default_terminal_group_id = str(sections[0].get('terminalGroupId') or '').strip()
 
+    default_terminal_is_alive = None
+    if default_terminal_group_id:
+        for tg in terminal_groups:
+            if str(tg.get('id') or '').strip().lower() == default_terminal_group_id.lower():
+                if 'isAlive' in tg:
+                    default_terminal_is_alive = tg.get('isAlive')
+                break
+
     return {
         'booking_id': booking.id,
         'cafe_id': booking.cafe_id,
         'iiko_enabled': bool(config.is_enabled),
-        'configured': bool(
-            config.is_enabled
-            and config.get_effective_api_login()
-            and config.iiko_organization_id
-        ),
+        'configured': configured,
         'already_pushed': bool(booking.external_id),
         'external_id': booking.external_id or '',
         'iiko_status': booking.iiko_status or '',
@@ -1063,6 +1120,7 @@ def get_push_options_for_booking(booking: BanquetBooking, config: IikoOrganizati
         'sections': sections,
         'selected_section_ids': selected_section_ids,
         'default_terminal_group_id': default_terminal_group_id,
+        'default_terminal_is_alive': default_terminal_is_alive,
         'default_section_id': default_section_id,
         'default_table_ids': default_table_ids,
         'default_comment': build_iiko_push_comment(booking),

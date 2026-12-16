@@ -12,6 +12,7 @@ from .views import (
     IikoRefreshSectionsView,
     IikoRegisterWebhookView,
     IikoSyncRunsListView,
+    IikoTerminalStatusView,
     IikoWebhookEventsListView,
     IikoWebhookReceiverView,
 )
@@ -22,6 +23,7 @@ urlpatterns = [
     path('cafes/<int:cafe_id>/schedule/', IikoCafeScheduleView.as_view(), name='iiko-cafe-schedule'),
     path('cafes/<int:cafe_id>/discover/', IikoDiscoverView.as_view(), name='iiko-cafe-discover'),
     path('cafes/<int:cafe_id>/refresh-sections/', IikoRefreshSectionsView.as_view(), name='iiko-refresh-sections'),
+    path('cafes/<int:cafe_id>/terminal-status/', IikoTerminalStatusView.as_view(), name='iiko-terminal-status'),
     path('cafes/<int:cafe_id>/register-webhook/', IikoRegisterWebhookView.as_view(), name='iiko-register-webhook'),
     path('cafes/<int:cafe_id>/sync/', IikoManualSyncView.as_view(), name='iiko-manual-sync'),
     path('cafes/<int:cafe_id>/sync-runs/', IikoSyncRunsListView.as_view(), name='iiko-sync-runs'),

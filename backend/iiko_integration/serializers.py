@@ -142,6 +142,8 @@ class IikoScheduleConfigSerializer(serializers.ModelSerializer):
         fields = [
             'is_enabled',
             'iiko_organization_name',
+            'terminal_group_ids',
+            'terminal_groups_cache',
             'restaurant_section_ids',
             'restaurant_sections_cache',
             'import_mode',
@@ -163,6 +165,8 @@ class IikoScheduleConfigSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'is_enabled',
             'iiko_organization_name',
+            'terminal_group_ids',
+            'terminal_groups_cache',
             'restaurant_sections_cache',
             'last_sync_at',
             'next_sync_at',

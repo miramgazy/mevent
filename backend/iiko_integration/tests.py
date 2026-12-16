@@ -1193,3 +1193,56 @@ class IikoIntegrationModuleTests(APITestCase):
 
         booking.refresh_from_db()
         self.assertFalse(booking.external_id)
+
+    @patch('iiko_integration.client.requests.post')
+    def test_terminal_status_endpoint_and_push_options_is_alive(self, mock_post):
+        class _Resp:
+            def __init__(self, payload):
+                self.status_code = 200
+                self._payload = payload
+                self.content = b'{"ok":true}'
+
+            def json(self):
+                return self._payload
+
+        def _fake_post(url, json=None, headers=None, timeout=20):
+            if url.endswith('/api/1/access_token'):
+                return _Resp({'token': 'tok-alive-1'})
+            if url.endswith('/api/1/terminal_groups/is_alive'):
+                return _Resp({
+                    'correlationId': 'corr-alive',
+                    'isAliveStatus': [
+                        {'terminalGroupId': 'tg-offline', 'isAlive': False},
+                        {'terminalGroupId': 'tg-online', 'isAlive': True},
+                    ],
+                })
+            return _Resp({})
+
+        mock_post.side_effect = _fake_post
+
+        self.config.terminal_group_ids = ['tg-offline']
+        self.config.terminal_groups_cache = [
+            {'id': 'tg-offline', 'name': 'Элегант Ресторан'},
+            {'id': 'tg-online', 'name': 'Kafe'},
+        ]
+        self.config.save()
+
+        # Ассистент и менеджер другого кафе не имеют доступа
+        url = f'/api/iiko/cafes/{self.cafe.id}/terminal-status/'
+        self.client.force_authenticate(user=self.assistant)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(user=self.other_manager)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Менеджер своего кафе получает live isAlive и кэш обновляется
+        self.client.force_authenticate(user=self.manager)
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        by_id = {tg['id']: tg['isAlive'] for tg in res.data['terminal_groups']}
+        self.assertIs(by_id['tg-offline'], False)
+        self.assertIs(by_id['tg-online'], True)
+
+        self.config.refresh_from_db()
+        cached_by_id = {tg['id']: tg['isAlive'] for tg in self.config.terminal_groups_cache}
+        self.assertIs(cached_by_id['tg-offline'], False)
+        self.assertIs(cached_by_id['tg-online'], True)

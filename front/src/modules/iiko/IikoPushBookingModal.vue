@@ -82,14 +82,45 @@
                 <span>Для этого заведения не настроено подключение iikoCloud (API-ключ или ID организации).</span>
               </div>
 
-              <!-- Терминальная группа -->
-              <div v-if="terminalGroups.length > 1" class="push-field">
-                <label for="iiko-push-tg">Терминальная группа iiko</label>
-                <select id="iiko-push-tg" v-model="selectedTerminalGroupId" @change="onTerminalChange">
+              <!-- Терминальная группа и её статус Онлайн/Офлайн -->
+              <div v-if="terminalGroups.length" class="push-field">
+                <div class="push-field-head">
+                  <label for="iiko-push-tg">Терминальная группа (касса iikoFront)</label>
+                  <span
+                    v-if="selectedTerminalStatus === true"
+                    class="tg-status-pill online"
+                  >
+                    <span class="tg-dot"></span>Касса онлайн
+                  </span>
+                  <span
+                    v-else-if="selectedTerminalStatus === false"
+                    class="tg-status-pill offline"
+                  >
+                    <span class="tg-dot"></span>Касса офлайн
+                  </span>
+                </div>
+                <select
+                  v-if="terminalGroups.length > 1"
+                  id="iiko-push-tg"
+                  v-model="selectedTerminalGroupId"
+                  @change="onTerminalChange"
+                >
                   <option v-for="tg in terminalGroups" :key="tg.id" :value="tg.id">
-                    {{ tg.name || tg.id }}
+                    {{ tg.name || tg.id }}{{ tg.isAlive === true ? ' (Онлайн)' : tg.isAlive === false ? ' (Офлайн)' : '' }}
                   </option>
                 </select>
+                <div v-else class="single-terminal-line">
+                  <i class="fas fa-desktop"></i>
+                  <span>{{ selectedTerminalObj?.name || selectedTerminalGroupId }}</span>
+                </div>
+
+                <div v-if="selectedTerminalStatus === false" class="push-offline-box">
+                  <i class="fas fa-exclamation-triangle"></i>
+                  <span>
+                    Главная касса <strong>{{ selectedTerminalObj?.name || 'выбранного терминала' }}</strong> сейчас <strong>офлайн</strong> в iikoCloud.
+                    Создание банкета будет в статусе ожидания или завершится ошибкой, пока iikoFront не выйдет в сеть.
+                  </span>
+                </div>
               </div>
 
               <!-- Зал iiko + кнопка обновления справочника -->
@@ -239,6 +270,18 @@ const pushedResult = ref(null)
 
 const terminalGroups = computed(() => options.value?.terminal_groups || [])
 const allSections = computed(() => options.value?.sections || [])
+
+const selectedTerminalObj = computed(() => {
+  if (!selectedTerminalGroupId.value) return terminalGroups.value[0] || null
+  return terminalGroups.value.find((tg) => tg.id === selectedTerminalGroupId.value) || null
+})
+
+const selectedTerminalStatus = computed(() => {
+  if (selectedTerminalObj.value && typeof selectedTerminalObj.value.isAlive === 'boolean') {
+    return selectedTerminalObj.value.isAlive
+  }
+  return options.value?.default_terminal_is_alive ?? null
+})
 
 const filteredSections = computed(() => {
   if (!selectedTerminalGroupId.value) return allSections.value
@@ -764,6 +807,60 @@ const handleClose = () => {
   background: var(--warning-soft, rgba(245, 158, 11, 0.12));
   color: var(--warning, #d97706);
   border: 1px solid rgba(245, 158, 11, 0.25);
+}
+
+.single-terminal-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.78rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tg-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.tg-status-pill .tg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tg-status-pill.online {
+  background: var(--success-soft, rgba(16, 185, 129, 0.15));
+  color: var(--success, #059669);
+}
+
+.tg-status-pill.offline {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.15));
+  color: var(--danger, #dc2626);
+}
+
+.push-offline-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin-top: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  background: var(--danger-soft, rgba(239, 68, 68, 0.11));
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: var(--danger, #dc2626);
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 .push-status-panel {

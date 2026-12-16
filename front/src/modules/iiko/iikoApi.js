@@ -30,6 +30,11 @@ export const iikoApi = {
     return data
   },
 
+  async getTerminalStatus(cafeId) {
+    const { data } = await axios.get(`/api/iiko/cafes/${cafeId}/terminal-status/`)
+    return data
+  },
+
   async registerWebhook(cafeId, payload = {}) {
     const { data } = await axios.post(`/api/iiko/cafes/${cafeId}/register-webhook/`, payload)
     return data

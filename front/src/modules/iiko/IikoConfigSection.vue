@@ -168,6 +168,17 @@
           <div class="field-label-row">
             <label>Доступные терминалы ({{ selectedTerminalIds.length }}/{{ availableTerminals.length }})</label>
             <div class="select-all-links">
+              <button
+                v-if="cafeId"
+                type="button"
+                class="mini-link-btn"
+                :disabled="checkingTerminals"
+                @click="handleCheckTerminalStatus"
+              >
+                <i :class="checkingTerminals ? 'fas fa-spinner fa-spin' : 'fas fa-heartbeat'"></i>
+                {{ checkingTerminals ? 'Проверка...' : 'Статус касс' }}
+              </button>
+              <span v-if="cafeId">·</span>
               <button type="button" class="mini-link-btn" @click="selectAllTerminals">Выбрать все</button>
               <span>·</span>
               <button type="button" class="mini-link-btn" @click="clearAllTerminals">Снять</button>
@@ -182,9 +193,31 @@
               />
               <span class="item-main-label">
                 <strong>{{ tg.name || 'Терминал' }}</strong>
+                <span
+                  v-if="tg.isAlive === true"
+                  class="tg-alive-badge online"
+                  title="Главная касса iikoFront в сети (isAlive: true)"
+                >
+                  <span class="tg-dot"></span>Онлайн
+                </span>
+                <span
+                  v-else-if="tg.isAlive === false"
+                  class="tg-alive-badge offline"
+                  title="Главная касса iikoFront не в сети (isAlive: false) — банкеты и вебхуки не синхронизируются"
+                >
+                  <span class="tg-dot"></span>Офлайн
+                </span>
                 <small v-if="tg.address" class="item-sub-hint"> — {{ tg.address }}</small>
               </span>
             </label>
+          </div>
+          <div v-if="offlineSelectedTerminals.length" class="tg-offline-warning">
+            <i class="fas fa-exclamation-triangle"></i>
+            <span>
+              Терминал{{ offlineSelectedTerminals.length > 1 ? 'ы' : '' }}
+              <strong>{{ offlineSelectedTerminals.map((t) => t.name || t.id).join(', ') }}</strong>
+              сейчас <strong>офлайн</strong> в iikoCloud. Пока главная касса iikoFront выключена, выгрузка банкетов, вебхуки и отправка заявок в iiko по этому терминалу работать не будут.
+            </span>
           </div>
           <small class="iiko-hint">
             Если ничего не отмечено — используются все доступные терминалы организации.
@@ -416,6 +449,7 @@ export default {
     const discoveredTerminals = ref([])
     const discoveredSections = ref([])
     const discovering = ref(false)
+    const checkingTerminals = ref(false)
     const loadingOrgResources = ref(false)
     const registeringWebhook = ref(false)
     const syncing = ref(false)
@@ -444,6 +478,32 @@ export default {
       if (list.length) return list
       return props.modelValue.terminal_group_id ? [props.modelValue.terminal_group_id] : []
     })
+
+    const offlineSelectedTerminals = computed(() => {
+      const activeList = selectedTerminalIds.value.length
+        ? availableTerminals.value.filter((t) => selectedTerminalIds.value.includes(t.id))
+        : availableTerminals.value
+      return activeList.filter((t) => t.isAlive === false)
+    })
+
+    const handleCheckTerminalStatus = async () => {
+      if (!props.cafeId || checkingTerminals.value) return
+      checkingTerminals.value = true
+      errorMessage.value = ''
+      try {
+        const data = await iikoApi.getTerminalStatus(props.cafeId)
+        const groups = data.terminal_groups || []
+        discoveredTerminals.value = groups
+        meta.value.terminal_groups_cache = groups
+        const onlineCount = groups.filter((g) => g.isAlive === true).length
+        const offlineCount = groups.filter((g) => g.isAlive === false).length
+        statusMessage.value = `Статус касс обновлён: онлайн — ${onlineCount}, офлайн — ${offlineCount}.`
+      } catch (err) {
+        errorMessage.value = extractApiError(err, 'Не удалось проверить статус касс iikoFront')
+      } finally {
+        checkingTerminals.value = false
+      }
+    }
 
     const filteredSections = computed(() => {
       const all = availableSections.value
@@ -826,10 +886,12 @@ export default {
       availableTerminals,
       availableSections,
       selectedTerminalIds,
+      offlineSelectedTerminals,
       filteredSections,
       terminalNameById,
       usesV2Display,
       discovering,
+      checkingTerminals,
       loadingOrgResources,
       registeringWebhook,
       syncing,
@@ -851,6 +913,7 @@ export default {
       selectAllSections,
       clearAllSections,
       handleDiscover,
+      handleCheckTerminalStatus,
       handleRegisterWebhook,
       openSyncModal,
       saveConfigBeforeSync,
@@ -1288,5 +1351,48 @@ export default {
 .ev-error {
   max-width: 180px;
   word-break: break-word;
+}
+
+.tg-alive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.45rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.tg-alive-badge .tg-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tg-alive-badge.online {
+  background: var(--success-soft, rgba(16, 185, 129, 0.15));
+  color: var(--success, #059669);
+}
+
+.tg-alive-badge.offline {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.15));
+  color: var(--danger, #dc2626);
+}
+
+.tg-offline-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  background: var(--danger-soft, rgba(239, 68, 68, 0.1));
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: var(--danger, #dc2626);
+  font-size: 0.8rem;
+  line-height: 1.4;
 }
 </style>

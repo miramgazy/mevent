@@ -289,6 +289,37 @@ class IikoCloudClient:
                 return []
             raise
 
+    def get_terminal_groups_is_alive(
+        self,
+        organization_ids: list[str],
+        terminal_group_ids: list[str] | None = None,
+    ) -> dict[str, bool]:
+        """
+        Проверяет статус онлайн/офлайн терминальных групп (/api/1/terminal_groups/is_alive).
+        Возвращает словарь {terminal_group_id: is_alive_bool}.
+        """
+        if not organization_ids:
+            return {}
+        payload: dict = {'organizationIds': [oid for oid in organization_ids if oid]}
+        if terminal_group_ids:
+            payload['terminalGroupIds'] = [tid for tid in terminal_group_ids if tid]
+
+        data = self._post('/api/1/terminal_groups/is_alive', payload)
+        status_map: dict[str, bool] = {}
+        for item in data.get('isAliveStatus') or []:
+            if not isinstance(item, dict):
+                continue
+            tid = str(item.get('terminalGroupId') or '').strip()
+            if tid:
+                status_map[tid] = bool(item.get('isAlive'))
+
+        logger.info(
+            "iiko /api/1/terminal_groups/is_alive returned %d status(es): %s",
+            len(status_map),
+            status_map,
+        )
+        return status_map
+
     @staticmethod
     def _extract_section_tables(sec: dict) -> tuple[list[dict], int, int]:
         raw_tables = sec.get('tables') or []
