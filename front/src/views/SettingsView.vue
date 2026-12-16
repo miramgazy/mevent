@@ -174,6 +174,40 @@
         </div>
       </div>
 
+      <!-- Конструктор шаблонов WABA (Подтверждение банкета + Сброс пароля) -->
+      <WabaTemplateMapper
+        slot-key="booking_confirmation"
+        title="Шаблон подтверждения банкета (код клиенту)"
+        description="Отправляется клиенту в WhatsApp при нажатии «Подтвердить» на заявке. Назначьте системные поля mEvent вместо переменных шаблона Meta."
+        icon-class="fas fa-calendar-check"
+        :templates="templates"
+        :placeholders="bookingPlaceholders"
+        v-model:template-name="form.waba_selected_template_name"
+        v-model:template-language="form.waba_selected_template_language"
+        v-model:mappings="form.waba_template_mappings"
+        :phone-number-id="form.waba_selected_phone_id"
+      />
+
+      <WabaTemplateMapper
+        slot-key="password_reset"
+        title="Шаблон сброса пароля (код авторизации)"
+        description="Отправляется сотруднику в WhatsApp при восстановлении пароля (поддерживаются переменные BODY и кнопки URL / Copy Code, как в verification_code|ru)."
+        icon-class="fas fa-key"
+        :templates="templates"
+        :placeholders="passwordResetPlaceholders"
+        v-model:template-name="form.waba_reset_template_name"
+        v-model:template-language="form.waba_reset_template_language"
+        v-model:mappings="form.waba_reset_template_mappings"
+        :phone-number-id="form.waba_selected_phone_id"
+      />
+
+      <div class="save-mappers-bar">
+        <button type="button" class="btn-primary" :disabled="saving" @click="saveSettings">
+          <i :class="saving ? 'fas fa-spinner fa-spin' : 'fas fa-save'"></i>
+          {{ saving ? 'Сохранение...' : 'Сохранить привязки шаблонов WABA' }}
+        </button>
+      </div>
+
       <!-- Доступные шаблоны WABA -->
       <div class="settings-card">
         <div class="card-header wrap">
@@ -368,6 +402,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import axios from '../plugins/axios'
+import WabaTemplateMapper from '../components/WabaTemplateMapper.vue'
 
 const activeTab = ref('waba')
 const loading = ref(true)
@@ -398,6 +433,10 @@ const form = ref({
   waba_selected_phone_display: '',
   waba_selected_template_name: '',
   waba_selected_template_language: 'ru',
+  waba_template_mappings: { header: [], body: [], buttons: [] },
+  waba_reset_template_name: '',
+  waba_reset_template_language: 'ru',
+  waba_reset_template_mappings: { header: [], body: [], buttons: [] },
   email_enabled: false,
   email_host: 'smtp.gmail.com',
   email_port: 587,
@@ -419,6 +458,8 @@ const meta = ref({
 
 const phones = ref([])
 const templates = ref([])
+const bookingPlaceholders = ref([])
+const passwordResetPlaceholders = ref([])
 
 const filteredTemplates = computed(() => {
   const q = templateSearch.value.trim().toLowerCase()
@@ -443,6 +484,10 @@ const applyServerData = (data) => {
   form.value.waba_selected_phone_display = data.waba_selected_phone_display || ''
   form.value.waba_selected_template_name = data.waba_selected_template_name || ''
   form.value.waba_selected_template_language = data.waba_selected_template_language || 'ru'
+  form.value.waba_template_mappings = data.waba_template_mappings || { header: [], body: [], buttons: [] }
+  form.value.waba_reset_template_name = data.waba_reset_template_name || ''
+  form.value.waba_reset_template_language = data.waba_reset_template_language || 'ru'
+  form.value.waba_reset_template_mappings = data.waba_reset_template_mappings || { header: [], body: [], buttons: [] }
 
   form.value.email_enabled = Boolean(data.email_enabled)
   form.value.email_host = data.email_host || 'smtp.gmail.com'
@@ -464,6 +509,8 @@ const applyServerData = (data) => {
 
   phones.value = data.waba_phones_cache || []
   templates.value = data.waba_templates_cache || []
+  bookingPlaceholders.value = data.booking_placeholders || []
+  passwordResetPlaceholders.value = data.password_reset_placeholders || []
 }
 
 const loadSettings = async () => {
@@ -1217,6 +1264,11 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   gap: 0.6rem;
+}
+
+.save-mappers-bar {
+  display: flex;
+  justify-content: flex-end;
 }
 
 @media (max-width: 720px) {

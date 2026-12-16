@@ -1,11 +1,14 @@
 from rest_framework import serializers
 from .models import SystemSettings
+from .waba_templates import BOOKING_PLACEHOLDERS, PASSWORD_RESET_PLACEHOLDERS
 
 
 class SystemSettingsSerializer(serializers.ModelSerializer):
     waba_access_token = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_waba_access_token = serializers.BooleanField(read_only=True)
     masked_waba_access_token = serializers.SerializerMethodField()
+    booking_placeholders = serializers.SerializerMethodField()
+    password_reset_placeholders = serializers.SerializerMethodField()
 
     email_host_password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_email_host_password = serializers.BooleanField(read_only=True)
@@ -25,6 +28,12 @@ class SystemSettingsSerializer(serializers.ModelSerializer):
             'waba_selected_phone_display',
             'waba_selected_template_name',
             'waba_selected_template_language',
+            'waba_template_mappings',
+            'waba_reset_template_name',
+            'waba_reset_template_language',
+            'waba_reset_template_mappings',
+            'booking_placeholders',
+            'password_reset_placeholders',
             'waba_phones_cache',
             'waba_templates_cache',
             'waba_last_synced_at',
@@ -49,6 +58,8 @@ class SystemSettingsSerializer(serializers.ModelSerializer):
             'masked_email_host_password',
             'waba_phones_cache',
             'waba_templates_cache',
+            'booking_placeholders',
+            'password_reset_placeholders',
             'waba_last_synced_at',
             'waba_last_error',
             'updated_at',
@@ -56,6 +67,12 @@ class SystemSettingsSerializer(serializers.ModelSerializer):
 
     def get_masked_waba_access_token(self, obj):
         return obj.masked_waba_access_token()
+
+    def get_booking_placeholders(self, _obj):
+        return BOOKING_PLACEHOLDERS
+
+    def get_password_reset_placeholders(self, _obj):
+        return PASSWORD_RESET_PLACEHOLDERS
 
     def get_masked_email_host_password(self, obj):
         return obj.masked_email_host_password()

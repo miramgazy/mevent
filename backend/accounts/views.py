@@ -32,8 +32,11 @@ from .serializers import (
 from .tasks import (
     send_booking_confirmation_email_task,
     send_booking_confirmation_sms_task,
+    send_booking_confirmation_waba_task,
     send_password_reset_email_task,
+    send_password_reset_waba_task,
 )
+from system_settings.models import SystemSettings
 
 # Create your views here.
 def validate_latin_characters(value, field_name):
@@ -309,16 +312,16 @@ class SendConfirmationCodeView(APIView):
         except BanquetBooking.DoesNotExist:
             return Response({'error': 'Бронь не найдена'}, status=status.HTTP_404_NOT_FOUND)
 
-        method = request.data.get('method', 'sms')  # по умолчанию sms
+        method = str(request.data.get('method', 'whatsapp') or 'whatsapp').strip().lower()
         logger.info(f"Sending confirmation code for booking {booking_id} via {method}")
-        
-        code = f"{random.randint(1000, 9999)}"
-        booking.confirmation_code = code
-        booking.save()
 
         if method == 'email':
             if not booking.client_email:
                 return Response({'error': 'У клиента не указана почта.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            code = f"{random.randint(1000, 9999)}"
+            booking.confirmation_code = code
+            booking.save(update_fields=['confirmation_code', 'modified_at'])
 
             subject = 'Броньды растау коды'
             message = (
@@ -331,44 +334,73 @@ class SendConfirmationCodeView(APIView):
             )
             send_booking_confirmation_email_task.delay(subject, message, booking.client_email)
             logger.info(f"Confirmation email task queued for {booking.client_email}")
+            return Response({
+                'message': 'Код подтверждения отправлен на Email клиента',
+                'method': 'email',
+            }, status=status.HTTP_200_OK)
 
-        elif method == 'sms':
+        elif method in ('whatsapp', 'sms'):
             if not booking.client_phone:
                 return Response({'error': 'У клиента не указан номер телефона.'}, status=status.HTTP_400_BAD_REQUEST)
 
-            if not settings.SMS_WEBHOOK_URL:
-                return Response({'error': 'SMS webhook не настроен на сервере.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            sys_cfg = SystemSettings.get_solo()
+            waba_ready = bool(
+                sys_cfg.waba_enabled
+                and sys_cfg.has_waba_access_token
+                and sys_cfg.waba_selected_phone_id
+                and sys_cfg.waba_selected_template_name
+            )
 
-            payload = {
-                "booking_id": booking.id,
-                "phone_cafe": booking.cafe.phone_number,
-                "instagram": booking.cafe.instagram_account,
-                "notificationType": 15,
-                "client_name": booking.client_name,
-                "phone": booking.client_phone,
-                "date": str(booking.date),
-                "time": str(booking.time),
-                "event_name": booking.event_name or "Не указано",
-                "event_status": booking.event_status,
-                "confirmation_code": code,
-                "organizationId": booking.cafe.organization_id,
-                "organizationName": booking.cafe.name,
-                "prepayment": str(booking.prepayment or 0),
-                "number_of_people": str(booking.number_of_people),
-                "price_per_visitor": str(booking.price_per_visitor or 0),
-            }
-            send_booking_confirmation_sms_task.delay(payload)
-            logger.info(f"Confirmation SMS task queued for {booking.client_phone}")
+            if waba_ready:
+                code = f"{random.randint(1000, 9999)}"
+                booking.confirmation_code = code
+                booking.save(update_fields=['confirmation_code', 'modified_at'])
+
+                send_booking_confirmation_waba_task.delay(booking.id, code)
+                logger.info(f"Confirmation WhatsApp (WABA) task queued for booking {booking.id} -> {booking.client_phone}")
+                return Response({
+                    'message': 'Код подтверждения отправлен клиенту в WhatsApp',
+                    'method': 'whatsapp',
+                }, status=status.HTTP_200_OK)
+
+            if settings.SMS_WEBHOOK_URL:
+                code = f"{random.randint(1000, 9999)}"
+                booking.confirmation_code = code
+                booking.save(update_fields=['confirmation_code', 'modified_at'])
+
+                payload = {
+                    "booking_id": booking.id,
+                    "phone_cafe": booking.cafe.phone_number,
+                    "instagram": booking.cafe.instagram_account,
+                    "notificationType": 15,
+                    "client_name": booking.client_name,
+                    "phone": booking.client_phone,
+                    "date": str(booking.date),
+                    "time": str(booking.time),
+                    "event_name": booking.event_name or "Не указано",
+                    "event_status": booking.event_status,
+                    "confirmation_code": code,
+                    "organizationId": booking.cafe.organization_id,
+                    "organizationName": booking.cafe.name,
+                    "prepayment": str(booking.prepayment or 0),
+                    "number_of_people": str(booking.number_of_people),
+                    "price_per_visitor": str(booking.price_per_visitor or 0),
+                }
+                send_booking_confirmation_sms_task.delay(payload)
+                logger.info(f"Confirmation SMS webhook fallback task queued for {booking.client_phone}")
+                return Response({
+                    'message': 'Код подтверждения отправлен клиенту',
+                    'method': method,
+                }, status=status.HTTP_200_OK)
+
+            return Response({
+                'error': 'WhatsApp (Meta WABA) не настроен или выключен в системных настройках суперадминистратора.'
+            }, status=status.HTTP_400_BAD_REQUEST)
 
         else:
             return Response({
-                'error': 'Неверный способ отправки. Используйте "sms" или "email".'
+                'error': 'Неверный способ отправки. Используйте "whatsapp" или "email".'
             }, status=status.HTTP_400_BAD_REQUEST)
-
-        return Response({
-            'message': f'Код подтверждения отправлен через {method}',
-            'method': method
-        }, status=status.HTTP_200_OK)
     
 class ConfirmBookingView(APIView):
     permission_classes = [IsAuthenticated]
@@ -719,10 +751,24 @@ class RequestPasswordResetView(APIView):
             expires_at=expires_at
         )
 
-        # Send email with confirmation code via Celery
+        # Если настроен шаблон сброса пароля в Meta WABA — отправляем код в WhatsApp, иначе на Email
+        sys_cfg = SystemSettings.get_solo()
+        waba_reset_ready = bool(
+            sys_cfg.waba_enabled
+            and sys_cfg.has_waba_access_token
+            and sys_cfg.waba_selected_phone_id
+            and sys_cfg.waba_reset_template_name
+        )
+
+        if waba_reset_ready and phone_number:
+            send_password_reset_waba_task.delay(user.id, phone_number, confirmation_code)
+            logger.info(f"Password reset WhatsApp (WABA) task queued for {phone_number}")
+            return Response({'message': 'Код подтверждения отправлен в WhatsApp'})
+
+        # Fallback: отправка на Email через Celery
         if not user.email:
             return Response({
-                'error': 'У пользователя не указан email'
+                'error': 'У пользователя не указан email, а отправка через WhatsApp не настроена'
             }, status=status.HTTP_400_BAD_REQUEST)
 
         send_password_reset_email_task.delay(user.email, confirmation_code)

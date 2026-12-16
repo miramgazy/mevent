@@ -152,7 +152,19 @@ def _is_banquet_event(reserve_data: dict, order_data: dict | None) -> bool:
     )
 
 
-def _map_status(reserve_data: dict, event_info: dict) -> str:
+def _map_status(
+    reserve_data: dict,
+    event_info: dict,
+    existing: BanquetBooking | None = None,
+) -> str:
+    """
+    Определяет event_status в mEvent при синхронизации с iikoCloud.
+    В mEvent статус 'confirmed' выставляется только после подтверждения клиентом (кодом SMS/Email),
+    поэтому iiko НЕ переводит заявки в 'confirmed' автоматически:
+    - отмена/удаление в iiko -> 'cancelled';
+    - уже подтверждённая в mEvent заявка сохраняет 'confirmed';
+    - все остальные -> 'not_confirmed' (исходный статус кассы хранится отдельно в iiko_status).
+    """
     if event_info.get('isDeleted') is True or reserve_data.get('isDeleted') is True:
         return 'cancelled'
 
@@ -164,7 +176,7 @@ def _map_status(reserve_data: dict, event_info: dict) -> str:
 
     if raw_status in ('cancelled', 'canceled', 'deleted', 'rejected'):
         return 'cancelled'
-    if raw_status in ('confirmed', 'started', 'closed', 'committed', 'finished'):
+    if existing is not None and existing.event_status == 'confirmed':
         return 'confirmed'
     return 'not_confirmed'
 
@@ -393,7 +405,7 @@ def sync_reserve_payload(
         number_of_people = 1
 
     client_name, client_phone, client_email = _extract_client_info(reserve_data)
-    event_status = _map_status(reserve_data, event_info)
+    event_status = _map_status(reserve_data, event_info, existing=existing)
     is_manual_pushed = existing is not None and existing.source == 'manual'
     event_name = (
         reserve_data.get('eventType')
@@ -504,6 +516,8 @@ def sync_reserve_payload(
         or reserve_data.get('reserveState')
         or (existing.iiko_status if existing else '')
     ).strip()[:50]
+    if event_status == 'cancelled':
+        raw_iiko_status = 'Cancelled'
     raw_cancel_reason = str(
         reserve_data.get('cancelReason')
         or (existing.cancel_reason if existing else '')
@@ -874,13 +888,16 @@ def sync_upcoming_reserves_for_cafe(
                             res_obj.get('status') if isinstance(res_obj, dict) else None,
                         )
 
-        # Если ранее импортированной или отправленной брони вообще нет в ответе status_by_id — переводим в cancelled
+        # Если ранее импортированной или отправленной брони вообще нет в ответе status_by_id — переводим оба статуса в cancelled
         completely_gone_ids = [ext_id for ext_id in missing_existing_ids if ext_id not in returned_ids]
         if completely_gone_ids:
             updated_rows = BanquetBooking.objects.filter(
                 cafe=config.cafe,
                 external_id__in=completely_gone_ids,
-            ).exclude(event_status='cancelled').update(event_status='cancelled')
+            ).exclude(event_status='cancelled').update(
+                event_status='cancelled',
+                iiko_status='Cancelled',
+            )
             cancelled_count += updated_rows
 
         now = timezone.now()

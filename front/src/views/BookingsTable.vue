@@ -301,13 +301,30 @@
                     </div>
                   </template>
 
-                  <!-- Статус -->
+                  <!-- Статус в iiko -->
+                  <template v-else-if="cell.column.id === 'iiko_status'">
+                    <span
+                      v-if="row.original.iiko_status_label"
+                      :class="[
+                        'iiko-status-pill',
+                        row.original.event_status === 'cancelled'
+                          ? 'cancelled'
+                          : (row.original.iiko_status || '').toLowerCase(),
+                      ]"
+                    >
+                      <i class="fas fa-cash-register"></i>
+                      {{ row.original.iiko_status_label }}
+                    </span>
+                    <span v-else class="cell-sub">—</span>
+                  </template>
+
+                  <!-- Подтверждение гостем -->
                   <template v-else-if="cell.column.id === 'event_status'">
-                    <span :class="['status-pill', row.original.event_status]">
+                    <span :class="['status-pill', row.original.event_status]" title="Подтверждение заявки клиентом через код">
                       <i
                         :class="
                           row.original.event_status === 'confirmed'
-                            ? 'fas fa-check-circle'
+                            ? 'fas fa-shield-alt'
                             : row.original.event_status === 'cancelled'
                             ? 'fas fa-ban'
                             : 'fas fa-hourglass-half'
@@ -635,9 +652,9 @@ const successMessage = ref('')
 
 const statusOptions = [
   { value: 'active', label: 'Активные' },
-  { value: 'confirmed', label: 'Подтверждено' },
-  { value: 'not_confirmed', label: 'Ожидает' },
-  { value: 'cancelled', label: 'Отменено' },
+  { value: 'confirmed', label: 'Подтверждён кодом' },
+  { value: 'not_confirmed', label: 'Ожидает код' },
+  { value: 'cancelled', label: 'Отменён' },
   { value: 'all', label: 'Все' },
 ]
 
@@ -645,7 +662,7 @@ const sorting = ref([{ id: 'date', desc: false }])
 const expanded = ref({})
 const columnVisibility = ref({
   source: false,
-  iiko_status: false,
+  iiko_status: true,
   external_number: false,
   guests_coming_time: false,
   cancel_reason: false,
@@ -878,8 +895,8 @@ const columns = [
   {
     id: 'event_status',
     accessorKey: 'event_status',
-    header: 'Статус',
-    meta: { label: 'Статус' },
+    header: 'Подтверждение',
+    meta: { label: 'Подтверждение гостем' },
   },
   {
     id: 'actions',
@@ -973,9 +990,9 @@ const formatDateTime = (dt) => {
 }
 
 const statusLabel = (st) => {
-  if (st === 'confirmed') return 'Подтверждено'
-  if (st === 'cancelled') return 'Отменено'
-  return 'Ожидает'
+  if (st === 'confirmed') return 'Подтверждён кодом'
+  if (st === 'cancelled') return 'Отменён'
+  return 'Ожидает код'
 }
 
 const formatCellValue = (cell) => {
@@ -1654,6 +1671,35 @@ onBeforeUnmount(() => {
 .icon-btn.iiko-push:hover {
   background: var(--accent);
   color: #ffffff;
+}
+
+.iiko-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--info-soft, rgba(14, 165, 233, 0.14));
+  color: var(--info-text, #0284c7);
+  white-space: nowrap;
+}
+
+.iiko-status-pill.started,
+.iiko-status-pill.confirmed {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
+.iiko-status-pill.closed {
+  background: var(--bg-surface-2, rgba(148, 163, 184, 0.18));
+  color: var(--text-secondary);
+}
+
+.iiko-status-pill.cancelled {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.14));
+  color: var(--danger, #dc2626);
 }
 
 .status-pill {

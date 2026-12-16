@@ -16,17 +16,17 @@
                     <p class="confirmation-description">Выберите метод подтверждения:</p>
                     <div class="confirmation-methods">
                         <label class="method-option">
+                            <input type="radio" value="whatsapp" v-model="confirmationMethod" />
+                            <span class="method-label">
+                                <i class="fab fa-whatsapp"></i>
+                                WhatsApp
+                            </span>
+                        </label>
+                        <label class="method-option">
                             <input type="radio" value="email" v-model="confirmationMethod" />
                             <span class="method-label">
                                 <i class="fas fa-envelope"></i>
                                 Email
-                            </span>
-                        </label>
-                        <label class="method-option">
-                            <input type="radio" value="sms" v-model="confirmationMethod" />
-                            <span class="method-label">
-                                <i class="fas fa-sms"></i>
-                                SMS
                             </span>
                         </label>
                     </div>
@@ -45,7 +45,7 @@
 
                 <div v-if="confirmationCodeSent" class="confirmation-step">
                     <p class="confirmation-description">Введите код подтверждения, отправленный на {{
-                        confirmationMethod === 'email' ? 'email' : 'телефон' }}:</p>
+                        confirmationMethod === 'email' ? 'email' : 'WhatsApp' }}:</p>
                     <div class="code-input-container">
                         <input v-model="confirmationCode" type="text" class="code-input" placeholder="Введите код"
                             maxlength="6" />
@@ -122,7 +122,7 @@ export default {
     },
     data() {
         return {
-            confirmationMethod: 'email',
+            confirmationMethod: 'whatsapp',
             confirmationCode: '',
             confirmationCodeSent: false,
             loadingConfirm: false,

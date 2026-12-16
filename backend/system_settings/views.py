@@ -10,6 +10,7 @@ from accounts.permissions import IsSuperAdmin
 from .models import SystemSettings
 from .serializers import SystemSettingsSerializer
 from .waba_client import MetaWabaClient, WabaApiError
+from .waba_templates import send_waba_test_template
 
 logger = logging.getLogger(__name__)
 
@@ -185,3 +186,39 @@ class EmailTestSendView(APIView):
         except Exception as exc:
             logger.error('SMTP test send failed: %s', exc)
             return Response({'error': f'Ошибка отправки SMTP: {exc}'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class WabaTestSendView(APIView):
+    """
+    Отправляет тестовое сообщение по выбранному шаблону Meta WABA с тестовыми значениями плейсхолдеров.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def post(self, request):
+        cfg = SystemSettings.get_solo()
+        slot = str(request.data.get('slot') or 'booking_confirmation').strip()
+        to_phone = str(request.data.get('test_phone') or '').strip()
+        template_name = request.data.get('template_name')
+        language_code = request.data.get('language_code')
+        mappings = request.data.get('mappings')
+        phone_number_id = request.data.get('phone_number_id')
+
+        try:
+            res = send_waba_test_template(
+                cfg=cfg,
+                slot=slot,
+                to_phone=to_phone,
+                template_name=template_name,
+                language_code=language_code,
+                mappings=mappings,
+                phone_number_id=phone_number_id,
+            )
+            msg_id = ((res.get('messages') or [{}])[0]).get('id', '')
+            return Response({
+                'message': f'Тестовое сообщение WhatsApp успешно отправлено на {to_phone}.',
+                'waba_message_id': msg_id,
+            })
+        except WabaApiError as exc:
+            logger.warning('WABA test send failed: %s', exc)
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

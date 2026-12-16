@@ -211,13 +211,19 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(booking.source, 'iiko')
         self.assertEqual(booking.client_name, 'Алибек Нурланов')
         self.assertEqual(booking.hall_info, 'Банкетный зал: Стол 1')
-        self.assertEqual(booking.event_status, 'confirmed')
+        # Из iiko заявка НЕ становится автоматически confirmed — подтверждение только в mEvent
+        self.assertEqual(booking.event_status, 'not_confirmed')
+        self.assertEqual(booking.iiko_status, 'Confirmed')
         self.assertEqual(booking.total_price, Decimal('25000.00'))
         self.assertEqual(booking.prepayment, Decimal('8750.00'))
         self.assertEqual(booking.remaining_payment, Decimal('16250.00'))
         self.assertEqual(booking.items.count(), 2)
         self.assertTrue(booking.items.filter(name='Бешбармак праздничный').exists())
         self.assertEqual(booking.prepayment_history.count(), 1)
+
+        # Если клиент подтвердил заявку в mEvent, повторный вебхук из iiko сохраняет confirmed
+        booking.event_status = 'confirmed'
+        booking.save(update_fields=['event_status'])
 
         # Повторный вебхук обновляет без дублирования брони, блюд и предоплат
         res2 = self.client.post(
@@ -229,6 +235,7 @@ class IikoIntegrationModuleTests(APITestCase):
         self.assertEqual(res2.status_code, status.HTTP_200_OK)
         self.assertEqual(BanquetBooking.objects.count(), 1)
         booking.refresh_from_db()
+        self.assertEqual(booking.event_status, 'confirmed')
         self.assertEqual(booking.prepayment, Decimal('10000.00'))
         self.assertEqual(booking.remaining_payment, Decimal('15000.00'))
         self.assertEqual(BookingItem.objects.filter(booking=booking).count(), 2)

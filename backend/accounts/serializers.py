@@ -205,13 +205,14 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
     prepayment_history = PrepaymentHistorySerializer(many=True, read_only=True)
     items = BookingItemSerializer(many=True, read_only=True)
     can_edit = serializers.SerializerMethodField()
+    iiko_status_label = serializers.SerializerMethodField()
 
     class Meta:
         model = BanquetBooking
         fields = [
             'id', 'cafe', 'cafe_data', 'hall', 'hall_data', 'assistant', 'assistant_name',
             'source', 'external_id', 'external_number', 'hall_info', 'section_name',
-            'table_info', 'table_ids', 'iiko_status', 'cancel_reason',
+            'table_info', 'table_ids', 'iiko_status', 'iiko_status_label', 'cancel_reason',
             'guests_coming_time', 'should_remind', 'can_edit',
             'client_name', 'client_phone', 'client_email',
             'date', 'time', 'duration_hours', 'number_of_people',
@@ -222,7 +223,7 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id', 'source', 'external_id', 'external_number', 'table_ids',
-            'iiko_status', 'cancel_reason', 'guests_coming_time', 'should_remind',
+            'iiko_status', 'iiko_status_label', 'cancel_reason', 'guests_coming_time', 'should_remind',
             'can_edit', 'hall_data', 'created_at', 'modified_at',
             'total_price', 'total_price_with_discount', 'final_price', 'remaining_payment',
             'assistant_name', 'prepayment_history', 'items',
@@ -248,6 +249,30 @@ class BanquetBookingSerializer(serializers.ModelSerializer):
 
     def get_can_edit(self, obj):
         return obj.is_editable()
+
+    def get_iiko_status_label(self, obj):
+        if not obj.external_id and not obj.iiko_status and obj.source != 'iiko':
+            return ''
+        if obj.event_status == 'cancelled':
+            return 'Отменён (iiko)'
+        raw = (obj.iiko_status or '').strip().lower()
+        mapping = {
+            'new': 'Новый (iiko)',
+            'confirmed': 'Принят (iiko)',
+            'started': 'Банкет начат (iiko)',
+            'closed': 'Закрыт (iiko)',
+            'committed': 'Принят (iiko)',
+            'finished': 'Закрыт (iiko)',
+            'inprogress': 'В очереди (iiko)',
+            'cancelled': 'Отменён (iiko)',
+            'canceled': 'Отменён (iiko)',
+            'deleted': 'Отменён (iiko)',
+            'rejected': 'Отменён (iiko)',
+            'error': 'Ошибка (iiko)',
+        }
+        if raw in mapping:
+            return mapping[raw]
+        return f"{obj.iiko_status} (iiko)" if obj.iiko_status else 'В iiko'
 
     def get_cafe_data(self, obj):
         if obj.cafe:

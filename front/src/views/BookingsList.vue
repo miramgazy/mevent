@@ -144,16 +144,28 @@
             </div>
           </div>
 
-          <span :class="['status-pill', booking.event_status]">
-            <i
-              :class="
-                booking.event_status === 'confirmed'
-                  ? 'fas fa-check-circle'
-                  : 'fas fa-hourglass-half'
-              "
-            ></i>
-            <span>{{ booking.event_status === 'confirmed' ? 'Подтверждено' : 'Ожидает' }}</span>
-          </span>
+          <div class="card-statuses-col">
+            <span :class="['status-pill', booking.event_status]" title="Подтверждение заявки клиентом через код">
+              <i
+                :class="
+                  booking.event_status === 'confirmed'
+                    ? 'fas fa-shield-alt'
+                    : booking.event_status === 'cancelled'
+                    ? 'fas fa-ban'
+                    : 'fas fa-hourglass-half'
+                "
+              ></i>
+              <span>{{ booking.event_status === 'confirmed' ? 'Подтверждён кодом' : booking.event_status === 'cancelled' ? 'Отменён' : 'Ожидает код' }}</span>
+            </span>
+            <span
+              v-if="booking.iiko_status_label"
+              :class="['iiko-status-pill', booking.event_status === 'cancelled' ? 'cancelled' : (booking.iiko_status || '').toLowerCase()]"
+              title="Статус банкета на кассе iiko"
+            >
+              <i class="fas fa-cash-register"></i>
+              <span>{{ booking.iiko_status_label }}</span>
+            </span>
+          </div>
         </div>
 
         <!-- Дата, время, гости, блюда -->
@@ -249,9 +261,9 @@
               <span class="detail-label">Автор / Источник</span>
               <span class="detail-value">{{ booking.assistant_name || (booking.source === 'iiko' ? 'iikoCloud' : 'Не указан') }}</span>
             </div>
-            <div v-if="booking.iiko_status" class="detail-item">
+            <div v-if="booking.iiko_status_label || booking.iiko_status" class="detail-item">
               <span class="detail-label">Статус в iiko</span>
-              <span class="detail-value">{{ booking.iiko_status }}</span>
+              <span class="detail-value">{{ booking.iiko_status_label || booking.iiko_status }}</span>
             </div>
             <div v-if="booking.guests_coming_time" class="detail-item">
               <span class="detail-label">Приход гостей</span>
@@ -476,8 +488,8 @@ export default {
       statusFilter: 'all',
       statusFilterOptions: [
         { value: 'all', label: 'Все активные' },
-        { value: 'confirmed', label: 'Подтверждено' },
-        { value: 'not_confirmed', label: 'Ожидает' },
+        { value: 'confirmed', label: 'Подтверждён кодом' },
+        { value: 'not_confirmed', label: 'Ожидает код' },
       ],
       confirmationBooking: null,
       showDeleteModal: false,
@@ -1083,6 +1095,43 @@ export default {
 .icon-btn.iiko-push:hover {
   background: var(--accent);
   color: #ffffff;
+}
+
+.card-statuses-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.iiko-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.16rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--info-soft, rgba(14, 165, 233, 0.14));
+  color: var(--info-text, #0284c7);
+  white-space: nowrap;
+}
+
+.iiko-status-pill.started,
+.iiko-status-pill.confirmed {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
+.iiko-status-pill.closed {
+  background: var(--bg-surface-2, rgba(148, 163, 184, 0.18));
+  color: var(--text-secondary);
+}
+
+.iiko-status-pill.cancelled {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.14));
+  color: var(--danger, #dc2626);
 }
 
 .meta-tag {

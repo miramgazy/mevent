@@ -281,8 +281,9 @@
                       <span v-if="event.external_number" class="meta-tag">
                         № {{ event.external_number }}
                       </span>
-                      <span v-if="event.iiko_status" class="meta-tag">
-                        {{ event.iiko_status }}
+                      <span v-if="event.iiko_status_label || event.iiko_status" :class="['iiko-status-pill', event.event_status === 'cancelled' ? 'cancelled' : (event.iiko_status || '').toLowerCase()]">
+                        <i class="fas fa-cash-register"></i>
+                        {{ event.iiko_status_label || event.iiko_status }}
                       </span>
                       <span v-if="isSuperAdmin && event.cafe?.name" class="meta-tag">
                         <i class="fas fa-store"></i>
@@ -773,9 +774,9 @@ export default {
       return parts.filter(Boolean).join(' · ')
     },
     statusLabel(st) {
-      if (st === 'confirmed') return 'Подтверждено'
-      if (st === 'cancelled') return 'Отменено'
-      return 'Ожидает'
+      if (st === 'confirmed') return 'Подтверждён кодом'
+      if (st === 'cancelled') return 'Отменён'
+      return 'Ожидает код'
     },
     getFinalPrice(booking) {
       if (Number(booking.discount || 0) === 0 && booking.total_price != null) {
@@ -1677,6 +1678,34 @@ export default {
 .action-pill.iiko-push:hover {
   background: var(--accent);
   color: #ffffff;
+}
+
+.iiko-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--info-soft, rgba(14, 165, 233, 0.14));
+  color: var(--info-text, #0284c7);
+}
+
+.iiko-status-pill.started,
+.iiko-status-pill.confirmed {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
+.iiko-status-pill.closed {
+  background: var(--bg-surface-2, rgba(148, 163, 184, 0.18));
+  color: var(--text-secondary);
+}
+
+.iiko-status-pill.cancelled {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.14));
+  color: var(--danger, #dc2626);
 }
 
 .meta-tag {

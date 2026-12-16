@@ -26,14 +26,10 @@ class MetaWabaClient:
         return {
             'Authorization': f'Bearer {self.access_token}',
             'Accept': 'application/json',
+            'Content-Type': 'application/json',
         }
 
-    def _get(self, url: str, params: dict | None = None) -> dict:
-        try:
-            response = requests.get(url, headers=self._headers(), params=params, timeout=self.timeout)
-        except requests.RequestException as exc:
-            raise WabaApiError(f'Ошибка сети при обращении к Meta Graph API: {exc}') from exc
-
+    def _handle_response(self, response: requests.Response) -> dict:
         try:
             data = response.json() if response.content else {}
         except ValueError:
@@ -43,11 +39,28 @@ class MetaWabaClient:
             err = data.get('error') if isinstance(data.get('error'), dict) else {}
             msg = err.get('message') or f'Meta API HTTP {response.status_code}'
             code = err.get('code')
+            details = ((err.get('error_data') or {}).get('details') or '').strip() if isinstance(err.get('error_data'), dict) else ''
+            if details and details not in msg:
+                msg = f'{msg}: {details}'
             if code:
                 msg = f'{msg} (code {code})'
             raise WabaApiError(msg, response.status_code)
 
         return data
+
+    def _get(self, url: str, params: dict | None = None) -> dict:
+        try:
+            response = requests.get(url, headers=self._headers(), params=params, timeout=self.timeout)
+        except requests.RequestException as exc:
+            raise WabaApiError(f'Ошибка сети при обращении к Meta Graph API: {exc}') from exc
+        return self._handle_response(response)
+
+    def _post(self, url: str, payload: dict) -> dict:
+        try:
+            response = requests.post(url, headers=self._headers(), json=payload, timeout=self.timeout)
+        except requests.RequestException as exc:
+            raise WabaApiError(f'Ошибка сети при отправке в Meta Graph API: {exc}') from exc
+        return self._handle_response(response)
 
     def fetch_phone_numbers(self, waba_id: str) -> list[dict]:
         waba_id = (waba_id or '').strip()
@@ -121,3 +134,34 @@ class MetaWabaClient:
             next_params = None
 
         return templates
+
+    def send_template_message(
+        self,
+        phone_number_id: str,
+        to_phone: str,
+        template_name: str,
+        language_code: str,
+        components: list[dict] | None = None,
+    ) -> dict:
+        phone_number_id = (phone_number_id or '').strip()
+        if not phone_number_id:
+            raise WabaApiError('Не выбран номер телефона отправителя (Phone Number ID) в настройках WABA.')
+        if not template_name:
+            raise WabaApiError('Не выбран шаблон сообщения Meta WABA.')
+
+        url = f'{self.BASE_URL}/{self.api_version}/{phone_number_id}/messages'
+        template_obj: dict = {
+            'name': template_name.strip(),
+            'language': {'code': (language_code or 'ru').strip()},
+        }
+        if components:
+            template_obj['components'] = components
+
+        payload = {
+            'messaging_product': 'whatsapp',
+            'recipient_type': 'individual',
+            'to': to_phone,
+            'type': 'template',
+            'template': template_obj,
+        }
+        return self._post(url, payload)
